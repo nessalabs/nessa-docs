@@ -92,5 +92,6 @@ The second review identified pinned dispatch after an eligibility or paired
 owner change, and enable responses that outlive hand input or disconnect.
 The routing and in-flight enable cases now exercise those windows separately
 from server publication and browser transport timing.
-This is a proposal against that source baseline; no runtime implementation
-or source checkpoint is asserted by this report.
+The model was checked as a proposal against that source baseline. The owning
+page records the separate implementation checkpoint; runtime checks are
+recorded in [live reader verification](live-reader-results.md).
