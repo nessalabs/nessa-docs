@@ -1,6 +1,6 @@
 # Live reader verification
 
-Reviewed implementation: `5c2b2b98c0ede6de6f43e2113e45125dc2eafeac`.
+Reviewed implementation: `79874f91aee0201c82b48e9b2fe93b692c10d99b`.
 Tests use synthetic fixture projects, the real loopback Node server, a real
 MCP stdio client, and Playwright Chromium and WebKit on Linux.
 
@@ -13,6 +13,7 @@ MCP stdio client, and Playwright Chromium and WebKit on Linux.
 | `node verification/live-refresh.mjs` | Both engines caught an atomic edit and a same-version evidence change, retained Details, its chart selection, route and scroll (180 px), and caught up after a stream interruption and HTTP 503. |
 | `npm run verify:mcp` | Default and live stdio protocol checks passed, and both embedded MCP Apps browser harnesses passed. This is not a verified ChatGPT desktop host connection. |
 | `npm run verify:extension` | Chromium extension harness passed 20/20; both distribution ZIPs were rebuilt. |
+| Review regressions | Both engines followed an inspector link, refreshed a still-current reference preview, and closed it when the reference disappeared. With a held event response and a real partial watch, the 320 px view kept the takeover button reachable at 100% and 250% text size. Stdio tests injected truncated, malformed, uncorrelated and timed-out replies without permitting a replay. |
 | TLC | The independent [model checks](live-reader-model.md) held 29 rules in 1,843 states and caught all 49 negative controls. They check the bounded design, not these executables. |
 
 The full browser inventory is not green on this baseline. The two D14 phone

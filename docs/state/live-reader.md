@@ -15,10 +15,13 @@ sources:
   - server/mcp/main.ts
   - src/app.tsx
   - src/document-page.tsx
+  - src/markdown.tsx
+  - src/reference-peek.tsx
+  - src/styles.css
   - src/live-reader/connection.ts
   - src/live-reader/view.ts
   - src/router.tsx
-sourceRevision: "5c2b2b98c0ede6de6f43e2113e45125dc2eafeac"
+sourceRevision: "79874f91aee0201c82b48e9b2fe93b692c10d99b"
 diagramLinks: {}
 model:
   spec: tla/LiveReader.tla
@@ -54,9 +57,9 @@ model:
     Timeout: The broker reports outcome unknown and stops waiting.
     ObserveCancel: The tab observes request cancellation and blocks queued work.
 modelCheck:
-  sourceRevision: "5c2b2b98c0ede6de6f43e2113e45125dc2eafeac"
+  sourceRevision: "79874f91aee0201c82b48e9b2fe93b692c10d99b"
   checker: tlc-1.7.4
-  date: 2026-11-29T23:06:03.220Z
+  date: 2026-11-29T23:19:15.144Z
   config: tla/LiveReader.cfg
   modelDigest: 37cb322228ba42aa27848fe1625add05a6f7c875d81c1b1b62b880e0234a17d4
   states: 1843
@@ -104,7 +107,8 @@ opt-in gives a paired agent temporary control of that tab.
 The local server watches the already selected `docs/state` tree while it has a
 listener. A change or a reconnect refreshes the catalog and current page without
 replacing the route, view, scroll, or any selection whose stable target still
-exists. If a selected target disappears, the reader closes that selection.
+exists. The open reference preview is resolved again from the accepted page;
+if the target disappears or changes identity, the reader closes the preview.
 
 ## Who can control the tab
 
@@ -117,7 +121,7 @@ stateDiagram-v2
     viewing --> disconnected: close stream or abort pending opt-in on hand input
     ready --> disconnected: observed stream closure revokes the grant
     class viewing start
-    class ready done
+    class ready waiting
     class disconnected ended
 ```
 
@@ -166,7 +170,8 @@ request cancellation, the broker stops waiting and treats the outcome as
 unknown. If the caller is still listening, it receives that outcome instead
 of an assurance that nothing changed. Queued work can still run until the tab
 observes cancellation or revocation. After it does, it drops that work instead
-of applying it.
+of applying it. If an action may have been dispatched but the paired process
+cannot read or correlate its acknowledgment, read the tab before retrying.
 
 Commands address the current accepted page, headings or stable elements and use
 only the reader's allowed actions. A source target can open an existing resolved
