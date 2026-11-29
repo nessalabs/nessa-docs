@@ -9,7 +9,7 @@
       "name": "nessa-docs",
       "source": "./plugins/nessa-docs",
       "description": "Map a project's services, user flows and lifecycles as Markdown statecharts in docs/state, grounded in its source.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "license": "MIT",
       "category": "documentation"
     }

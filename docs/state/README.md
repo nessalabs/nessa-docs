@@ -30,3 +30,5 @@ flowchart LR
 
 - [Track work on a chart](track-work/README.md): how agents record progress, and how
   the reader shows it.
+- [Read project docs through MCP](mcp-project.md): how to find and validate a
+  project's documentation without giving MCP write access.

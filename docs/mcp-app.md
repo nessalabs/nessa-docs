@@ -1,6 +1,6 @@
 # Nessa Docs in MCP Apps
 
-This adapter adds a document explorer with memory mode and opt-in local saving to the existing standalone
+This adapter adds a document explorer with memory, private durable storage, and opt-in read-only project mode to the existing standalone
 browser. Nessa Docs is the agent-authored system map/flow browser; its charts
 are Mermaid diagrams, not a generic analytics or spreadsheet product.
 
@@ -41,8 +41,8 @@ Actual ChatGPT, Codex desktop, Codex CLI and Nessa host behavior must be recorde
 separately. CLI users receive the full text/structured fallback.
 
 Design review: compose `server/mcp` around the existing catalog and link
-resolver, using a closed virtual repository instead of the local filesystem
-adapter. Compose `src/mcp` around the existing Markdown and Mermaid components,
+resolver, using a closed virtual repository for bundles and a fixed
+documentation boundary for local projects. Compose `src/mcp` around the existing Markdown and Mermaid components,
 with an injected chart-navigation callback. Browser onboarding is not part of
 this adapter. Do not move model content into the HTML template. Do not turn the
 local read-only HTTP API into a remotely writable filesystem service.
@@ -80,6 +80,43 @@ not install that connection or change host configuration.
    files. Refresh in the explorer reads the latest bundle through the host.
 
 For restart-safe local saving, see [durable bundles](durable-bundles.md).
+
+### Read a local project without writing it
+
+For a trusted local stdio host, set `NESSA_DOCS_MCP_PROJECT=/absolute/path/to/project`
+in the MCP server environment. The directory must already contain a real
+`docs/state` directory. Do not also set `NESSA_DOCS_STORE`: the server refuses
+to start rather than choosing between them. Leave both unset for memory mode.
+The standalone reader's `NESSA_DOCS_PROJECT` setting does not opt MCP in.
+
+1. Call `docs_location` to get the fixed absolute paths, the authoring references,
+   parsed config including `work.people`, and where to add work records. A
+   detected standalone reader URL is a hint; open the same project there.
+   The probe checks loopback on port 4311 (or the server's configured `PORT`).
+2. Make the edit directly with the agent's file permissions and review its
+   diff. Add a new work record for each change; do not edit or remove old ones.
+   MCP itself refuses `replace_docs`.
+3. Call `validate_docs` to see errors and Health warnings, including rejected
+   work records. Warnings do not make the whole project invalid. Call
+   `show_docs` or `read_docs` to reread the project, then refresh the standalone
+   reader to see the edit there. No watcher or live push is required.
+
+Project reads carry an observation number for the explorer, not a stored
+revision or a token for editing. They return accepted pages and their Health
+issues if the system document is present; use `validate_docs` if it is missing
+or the project exceeds the MCP explorer payload limits. Reads are not atomic
+across files. `read_config` without draft text reads the current config.
+`check_model` is unavailable in project mode because checker installation and
+saved receipts can write to disk. Run that check separately with your own
+permissions; `validate_docs` doesn't execute a model.
+
+Project mode discloses documentation and, in `docs_location`, absolute folder
+paths to the host and model. Do not enable it for a remote or untrusted host or
+for documentation you don't want it to see. It does not inspect source links,
+outside note folders or Git history. Symlinks and multiply-linked files are
+not read. Changing the selected directory identity requires a restart.
+The adapter checks file and path identity around reads; it isn't a sandbox
+against an untrusted local process that can race directory moves.
 
 `check_model` runs TLC on a page in the bundle, or on spec and config text
 passed in the call. It is the same checker as the app button. A finished check
@@ -143,7 +180,7 @@ Presentation state stays inside each iframe; denied Web Storage falls back to
 memory. Storage status distinguishes session-only, saved locally and
 save-unconfirmed, with the current standalone snapshot path where applicable.
 
-Model tools cannot select laptop paths or read source projects. The catalog sees
+Model tools cannot select laptop paths. Without project opt-in the catalog sees
 only its closed virtual repository. Durable restore reads only the selected
 owned store through bounded containment/identity/hash checks.
 Cross-page links resolve only inside this bundle. Source references can display

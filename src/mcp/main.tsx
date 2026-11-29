@@ -71,7 +71,7 @@ function Explorer() {
     ? ruleVerification({ model: true, modelCheck: doc.document.modelCheck, stale: doc.document.modelCheckStale })
     : null;
   const pagePath = doc?.document.file;
-  const rules = useRuleDisclosure(ruleMark, doc?.document.model && pagePath ? (
+  const rules = useRuleDisclosure(ruleMark, snapshot?.storage.kind !== 'project' && doc?.document.model && pagePath ? (
     <RuleCheckControls onInstall={async (report, signal) => {
       const view = await callCheck({ action: 'install' }, signal);
       report(view?.message ?? 'The rule checker is not installed.');
@@ -155,7 +155,7 @@ function Explorer() {
     }
   }
   return <main className="mcp-explorer" onClickCapture={link}>
-    <header><strong>Nessa Docs</strong><span>{snapshot ? `Revision ${snapshot.revision} · ${snapshot.storage.kind === 'memory' ? 'session only' : snapshot.storage.status === 'synced' ? 'saved locally' : 'save unconfirmed'}` : 'No documents yet'}</span><button disabled={busy} onClick={refresh}>{busy ? 'Refreshing…' : 'Refresh'}</button></header>
+    <header><strong>Nessa Docs</strong><span>{snapshot ? `Revision ${snapshot.revision} · ${snapshot.storage.kind === 'memory' ? 'session only' : snapshot.storage.kind === 'project' ? 'local project · read-only' : snapshot.storage.status === 'synced' ? 'saved locally' : 'save unconfirmed'}` : 'No documents yet'}</span><button disabled={busy} onClick={refresh}>{busy ? 'Refreshing…' : 'Refresh'}</button></header>
     {snapshot?.storage.kind === 'durable' && <p className="mcp-provenance">Standalone snapshot (refresh for current path): <code>{snapshot.storage.projectPath}</code></p>}
     {error && <p role="alert">{error}</p>}
     {!doc ? <p role="status">Ask the model to create a document bundle, then show it here.</p> : <>
