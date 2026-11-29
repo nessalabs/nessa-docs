@@ -11,14 +11,17 @@ import { createCheckerCache } from '../model-check/cache.js';
 import { diagramNodeIds } from '../model-check/nodes.js';
 import { withModelCheck } from '../model-check/record.js';
 import { createModelCheckService, type ModelCheckService } from '../model-check/service.js';
+import { ProjectDocs, PROJECT_EDIT_GUIDE } from './project-docs.js';
 
 export const UI_URI = 'ui://nessa-docs/explorer-v1.html';
 const outputSchema = portableSchema(z.object({ snapshot: snapshotSchema }));
 const showOutputSchema = portableSchema(z.object({ snapshot: snapshotSchema.nullable() }));
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 function result(snapshot: BundleSnapshot) {
+  const storage = snapshot.storage;
+  const label = storage.kind === 'project' ? 'local project, read-only' : storage.kind === 'memory' ? 'session only' : storage.status === 'synced' ? 'saved locally' : 'save unconfirmed';
   return {
-    content: [{ type: 'text' as const, text: `Nessa Docs revision ${snapshot.revision} (${snapshot.storage.kind === 'memory' ? 'session only' : snapshot.storage.status === 'synced' ? 'saved locally' : 'save unconfirmed'}):\n${snapshot.storage.kind === 'durable' ? `Standalone snapshot: ${snapshot.storage.projectPath}\nRead again for the current path after newer edits.\n` : ''}${snapshot.documents.map(({ document, body }) => `${document.title} [${document.id}]\n${body}`).join('\n\n')}` }],
+    content: [{ type: 'text' as const, text: `Nessa Docs revision ${snapshot.revision} (${label}):\n${storage.kind === 'durable' ? `Standalone snapshot: ${storage.projectPath}\nRead again for the current path after newer edits.\n` : ''}${snapshot.documents.map(({ document, body }) => `${document.title} [${document.id}]\n${body}`).join('\n\n')}` }],
     structuredContent: { snapshot },
   };
 }
@@ -53,7 +56,9 @@ const checkOutputSchema = portableSchema(z.object({
   snapshot: snapshotSchema.nullable(),
 }));
 
-export function createDocsMcpServer(html: string, bundle = new DocumentBundle(), modelChecks = modelChecksFor()) {
+export function createDocsMcpServer(html: string, source: DocumentBundle | ProjectDocs = new DocumentBundle(), modelChecks = modelChecksFor()) {
+  const project = source instanceof ProjectDocs ? source : null;
+  const bundle = source instanceof DocumentBundle ? source : null;
   const server = new McpServer({ name: 'nessa-docs', version: '0.1.0' }, { supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2024-11-05'] });
   const safely = async (operation: () => BundleSnapshot | null | Promise<BundleSnapshot | null>) => {
     try {
@@ -62,7 +67,24 @@ export function createDocsMcpServer(html: string, bundle = new DocumentBundle(),
     }
     catch (error) { return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'Document operation failed.' }] }; }
   };
-  server.registerTool('replace_docs', {
+  if (project) {
+    const projectTool = (name: string, description: string, run: () => Promise<object>, annotations = readOnly) => server.registerTool(name, {
+      description, inputSchema: z.object({}).strict(), annotations, _meta: { ui: { visibility: ['model'] } },
+    }, async () => {
+      try {
+        const data = await run();
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: { ...data } };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : 'Project document operation failed.' }] };
+      }
+    });
+    projectTool('docs_location', 'Read the operator-selected docs/state path and authoring rules, with a loopback reader URL hint if detected. The host must have its own file permissions to edit docs.', () => project.location(), { ...readOnly, openWorldHint: true });
+    projectTool('validate_docs', 'Validate the selected docs/state on disk. Returns whether a system document and no errors were found, and all catalog Health issues including warnings.', () => project.validate());
+    server.registerTool('replace_docs', {
+      description: PROJECT_EDIT_GUIDE,
+      inputSchema: bundleInput, annotations: readOnly, _meta: { ui: { visibility: ['model'] } },
+    }, () => ({ isError: true, content: [{ type: 'text', text: PROJECT_EDIT_GUIDE }] }));
+  } else if (bundle) server.registerTool('replace_docs', {
     description: 'Create or replace the entire Nessa Docs bundle owned by this MCP process. Validates authored docs/state Markdown and Mermaid bindings; memory-only by default; an operator-selected durable store saves generated Markdown. Tools cannot choose filesystem paths or read source projects. Include all pages on each replacement. Read first after restart; use expectedRevision to avoid overwriting newer content. Then call show_docs to display the explorer.',
     inputSchema: bundleInput,
     outputSchema,
@@ -70,29 +92,28 @@ export function createDocsMcpServer(html: string, bundle = new DocumentBundle(),
     _meta: { ui: { visibility: ['model'] } },
   }, (input, context) => safely(() => bundle.replace(input, context.mcpReq.signal)));
   server.registerTool('read_docs', {
-    description: 'Read the complete current document bundle and revision, including validated links. No source-project files are accessed; output states whether the bundle is saved locally. Use to refresh the explorer or reconcile a revision conflict.',
+    description: project ? 'Read the selected project documentation from disk. To check errors and warnings, call validate_docs.' : 'Read the complete current document bundle and revision, including validated links. No source-project files are accessed; output states whether the bundle is saved locally. Use to refresh the explorer or reconcile a revision conflict.',
     inputSchema: z.object({}).strict(),
     annotations: readOnly,
     outputSchema,
     _meta: { ui: { visibility: ['model', 'app'] } },
-  }, () => safely(() => bundle.read()));
+  }, () => safely(() => source.read()));
   server.registerTool('read_config', {
     description: 'Read the project config (docs/state/nessa-docs.yaml) that a skill follows when writing pages: the diagram card styles a Mermaid fence may name, the fixed state roles, the reference patterns that become clickable pills and where they open, and the authoring rules. Pass text to check a draft config without saving it. Returns the defaults when the bundle has no config.',
     inputSchema: z.object({ text: z.string().max(65536).optional().describe('A draft nessa-docs.yaml to check; nothing is saved.') }).strict(),
     annotations: readOnly,
     _meta: { ui: { visibility: ['model'] } },
-  }, (input) => {
+  }, async (input) => {
     try {
-      const snapshot = bundle.readOptional();
-      const saved = snapshot?.files.find((file) => file.path === 'docs/state/nessa-docs.yaml');
-      const text = input.text ?? (saved && 'text' in saved ? saved.text : null);
+      const saved = bundle?.readOptional()?.files.find((file) => file.path === 'docs/state/nessa-docs.yaml');
+      const text = input.text ?? (project ? await project.configText() : saved && 'text' in saved ? saved.text : null);
       const view = configView(text);
-      return { content: [{ type: 'text' as const, text: `${CONFIG_GUIDE}\n\n${JSON.stringify(view, null, 2)}` }], structuredContent: view };
+      return { content: [{ type: 'text' as const, text: `${project ? PROJECT_EDIT_GUIDE : CONFIG_GUIDE}\n\n${JSON.stringify(view, null, 2)}` }], structuredContent: view };
     } catch (error) {
       return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'The config could not be read.' }] };
     }
   });
-  server.registerTool('check_model', {
+  if (bundle) server.registerTool('check_model', {
     description: 'Check a statechart page\'s TLA+ model with TLC, the same checker as the app\'s Check rules button. Pass a page path from the current bundle, or spec plus config text. Returns rules held, rules broken with a plain-language path, rules not checked, and the state count. A missing checker is reported and can be installed; it is not a pass. This checks the design, not the code. Not checked is not a pass. A finished check of a bundle page saves modelCheck on that page.',
     inputSchema: checkInput,
     outputSchema: checkOutputSchema,
@@ -129,7 +150,7 @@ export function createDocsMcpServer(html: string, bundle = new DocumentBundle(),
   }] }));
   registerAppTool(server, 'show_docs', {
     title: 'Nessa Docs',
-    description: 'Open the interactive Nessa Docs explorer. If the bundle is empty, ask the model to create one and refresh. Returns full text for clients without MCP Apps.',
+    description: project ? 'Open the interactive Nessa Docs explorer with the current project documentation. Returns full text for clients without MCP Apps.' : 'Open the interactive Nessa Docs explorer. If the bundle is empty, ask the model to create one and refresh. Returns full text for clients without MCP Apps.',
     inputSchema: z.object({}).strict(),
     annotations: readOnly,
     outputSchema: showOutputSchema,
@@ -137,7 +158,7 @@ export function createDocsMcpServer(html: string, bundle = new DocumentBundle(),
       ui: { resourceUri: UI_URI, visibility: ['model'] },
       'openai/ui': { entrypoints: [{ type: 'thread' }] },
     },
-  }, () => safely(() => bundle.readOptional()));
+  }, () => safely(() => project ? project.read() : bundle?.readOptional() ?? null));
   return server;
 }
 

@@ -26,7 +26,8 @@ for the included store project. For development, run `npm run dev:api` and
 - `server/` validates pages, links, and project boundaries; `src/` renders the
   local browser.
 - `server/mcp/`, `shared/mcp*`, and `src/mcp/` own the MCP bundle, protocol,
-  and embedded explorer. Memory mode is the default; durable storage is opt-in.
+  and embedded explorer. Memory mode is the default; a private durable store
+  and read-only project mode are separate opt-ins.
 - `extension/` is the GitHub browser extension. It runs the server's catalog
   code in the page over files read from GitHub; keep `server/catalog.ts` and
   what it imports free of Node-only calls beyond the shims in
@@ -47,8 +48,9 @@ for the included store project. For development, run `npm run dev:api` and
   verification, not someone else's documents.
 
 Read [the architecture](docs/architecture.md) before moving a boundary or
-sharing state between the standalone browser and MCP adapter. The MCP tools do
-not select source-project paths; the host or agent supplies authored Markdown.
+sharing state between the standalone browser and MCP adapter. MCP tools never
+select a project path. In project mode, the operator fixes the read boundary
+at startup and the agent makes edits with its own permissions.
 
 ## Custom views: cards, roles and reference pills
 
@@ -119,7 +121,8 @@ that folder's code.
 
 Run `npm run typecheck`, `npm test`, and `npm run build` for code changes. Run
 `npm run verify:mcp` when changing MCP protocol or UI behavior. Run
-`npm run verify:durable` when changing storage or bundle publication. The
+`npm run verify:durable` when changing storage or bundle publication. Run
+`npm run verify:mcp-project` for project-mode transport or read boundaries. The
 [browser checklist](verification/CHECKLIST.md) covers standalone UI changes.
 Generated `dist/` and `verification/results/` output is not source.
 

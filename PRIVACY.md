@@ -56,6 +56,14 @@ no server, sends nothing anywhere, and stores nothing. The local reader (`npm
 start`) reads the project folder you open on your own computer and serves it
 only to your own browser at 127.0.0.1.
 
+## Optional MCP project mode
+
+By default, the MCP process reads authored bundles, not a local project.
+If you select a local project at startup, the MCP host and model can receive
+its `docs/state` documentation and absolute paths. Enable this only for a
+trusted local host and docs you intend to share with it. See the
+[project mode setup](docs/mcp-app.md#read-a-local-project-without-writing-it).
+
 ## Changes and contact
 
 Changes to this policy are made in this file, so its history on GitHub shows
