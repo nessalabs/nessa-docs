@@ -21,6 +21,9 @@ program, and pages without a model skip it.
 | `server/project-opening/` | Validate chosen folders, retain opened project contexts, supply the local folder chooser, and compose the headless checker |
 | `server/model-check/` | Optional TLC install, bounded rule checks, and the saved `modelCheck` record. See [rule checking](model-check.md) |
 | `server/http.ts`, `main.ts` | Local HTTP transport and process composition |
+| `server/live-reader/` | Selected-project change streams, watcher lifetimes, paired session and command broker |
+| `src/live-reader/` | Browser stream, consent and cancellation, and the allowlisted view/action port |
+| `shared/live-reader.ts` | Finite command, reply and event codec for the local bridge |
 | `src/project-opening/read-port.ts` | Framework-independent project source, read contract and outcomes |
 | `src/project-opening/selection.ts` | Checks that a current-project answer belongs to the requested project |
 | Other `src/project-opening/` files | Welcome flow and React read-context wiring |
@@ -69,6 +72,28 @@ rule and text; it never builds a target. A pill may show a Markdown file outside
 Mermaid rendering runs serially because the library keeps global state.
 The canvas handles navigation and presentation after SVG rendering. Markdown
 bindings, rather than inferred labels, decide which element has depth.
+
+## Local live refresh
+
+A standalone reader subscribes to changes for its existing project handle. A
+same-origin stream uses that handle to join a shared, debounced watcher of
+`docs/state`; it never chooses or reads a different path. The first stream
+connection and every reconnect refresh the catalog, so a missed filesystem
+event doesn't need to be delivered again. A refresh also re-reads the open
+document when the catalog hash is unchanged. A document reply from a different
+catalog version cannot replace the page. Loading keeps the current route and
+view on screen, and a chart selection stays open only if its authored target
+still binds. Closing the last listener releases the project's watcher.
+If the server restarts, it loses its open project handles; the person can
+open the project again through the existing UI.
+
+The watcher reads filesystem metadata only. It does not follow symlinks,
+including aliases accepted by the catalog. It bounds traversal and handles,
+reports partial coverage in the reader, and pauses automatic refresh and agent
+control when it cannot safely observe the root. A tree the watcher cannot
+observe can still be re-read through Settings when the selected project remains
+available. The live reader does not write or publish MCP bundles;
+[#26](https://github.com/nessalabs/nessa-docs/issues/26) owns that boundary.
 
 ## Optional MCP Apps adapter
 

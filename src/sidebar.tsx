@@ -2,7 +2,7 @@
 // drawn from the catalog the app loaded; search asks the server and drops
 // answers to an older query.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Network, Search, Settings } from 'lucide-react';
 import type { CatalogResponse, DocumentSummary, SearchResult } from '../shared/api';
 import { useProjectReads } from './project-opening/project-context';
@@ -12,6 +12,7 @@ import { RuleStatusIcon } from './rule-check';
 import { WORK_TEXT } from './ui';
 import { useReaderHost } from './host';
 import { Input } from './ui';
+import { useReaderElement, useReaderRegistry } from './live-reader/view';
 
 interface SidebarProps {
   catalog: CatalogResponse;
@@ -119,6 +120,8 @@ function Row(props: {
         className="row tree-link"
         aria-current={current ? 'page' : undefined}
         onClick={onNavigate}
+        readerLabel={document.title}
+        readerBeforeNavigate={onNavigate}
         data-doc-id={document.id}
         title={document.title}
       >
@@ -154,6 +157,9 @@ function TreeNode(props: {
   }, [onPath]);
   const children = byKind(document.children.flatMap((id) => byId.get(id) ?? []));
   const groupId = `tree-${document.id}`;
+  const toggle = () => setOpen((value) => !value);
+  const label = `${open ? 'Collapse' : 'Expand'} ${document.title}`;
+  const disclosure = useReaderElement<HTMLButtonElement>({ kind: 'button', label, activate: toggle });
   return (
     <li className="tree-item" data-kind={document.kind}>
       <Row
@@ -164,12 +170,13 @@ function TreeNode(props: {
         disclosure={
           children.length > 0 ? (
             <button
+              ref={disclosure}
               type="button"
               className="disclosure"
               aria-expanded={open}
               aria-controls={groupId}
-              aria-label={`${open ? 'Collapse' : 'Expand'} ${document.title}`}
-              onClick={() => setOpen((value) => !value)}
+              aria-label={label}
+              onClick={toggle}
             >
               <ChevronRight aria-hidden="true" />
             </button>
@@ -189,37 +196,80 @@ function TreeNode(props: {
 
 type SearchState =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'searching' }
-  | { readonly kind: 'done'; readonly query: string; readonly results: readonly SearchResult[] }
-  | { readonly kind: 'failed'; readonly message: string };
+  | { readonly kind: 'canceled'; readonly query: string; readonly attempt: number }
+  | { readonly kind: 'searching'; readonly query: string; readonly attempt: number }
+  | { readonly kind: 'done'; readonly query: string; readonly attempt: number; readonly results: readonly SearchResult[] }
+  | { readonly kind: 'failed'; readonly query: string; readonly attempt: number; readonly message: string };
 
 function SearchBox({ query, onQuery, onNavigate }: { query: string; onQuery: (q: string) => void; onNavigate: () => void }) {
   const api = useProjectReads();
+  const reader = useReaderRegistry();
+  const input = useRef<HTMLInputElement>(null);
+  const commandSearch = useRef<{ query: string; signal: AbortSignal } | null>(null);
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
+  const [attempt, setAttempt] = useState(0);
+  const trimmed = query.trim();
+  const current = state.kind !== 'idle' && state.query === trimmed && state.attempt === attempt;
+  useLayoutEffect(() => {
+    if (!input.current) return;
+    return reader?.registerSearch({
+      input: input.current, value: input.current.value,
+      setQuery: (text, signal) => {
+        commandSearch.current = { query: text.trim(), signal };
+        setAttempt((value) => value + 1);
+        onQuery(text);
+      },
+      outcome: trimmed === '' || (current && state.kind === 'done') ? 'ready'
+        : current && (state.kind === 'failed' || state.kind === 'canceled') ? 'failed' : 'pending',
+    });
+  });
 
   useEffect(() => {
-    const trimmed = query.trim();
     if (trimmed === '') {
       setState({ kind: 'idle' });
       return;
     }
     const controller = new AbortController();
-    setState({ kind: 'searching' });
+    const signal = commandSearch.current?.query === trimmed ? commandSearch.current.signal : undefined;
+    const cancel = () => {
+      controller.abort();
+      setState({ kind: 'canceled', query: trimmed, attempt });
+    };
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    signal?.addEventListener('abort', cancel, { once: true });
+    setState({ kind: 'searching', query: trimmed, attempt });
     const timer = window.setTimeout(() => {
       api.search(trimmed, controller.signal).then(
         (outcome) => {
+          signal?.removeEventListener('abort', cancel);
           if (controller.signal.aborted) return;
-          if (outcome.kind === 'ok') setState({ kind: 'done', query: trimmed, results: outcome.value.results });
-          else setState({ kind: 'failed', message: outcome.kind === 'failed' ? outcome.message : 'Search failed' });
+          if (outcome.kind === 'ok') setState({ kind: 'done', query: trimmed, attempt, results: outcome.value.results });
+          else setState({ kind: 'failed', query: trimmed, attempt, message: outcome.kind === 'failed' ? outcome.message : 'Search failed' });
         },
-        () => undefined,
+        () => {
+          signal?.removeEventListener('abort', cancel);
+          if (!controller.signal.aborted) setState({ kind: 'failed', query: trimmed, attempt, message: 'Search failed' });
+        },
       );
     }, 120);
     return () => {
+      signal?.removeEventListener('abort', cancel);
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [api, trimmed, attempt]);
+
+  const updateQuery = (value: string) => {
+    commandSearch.current = null;
+    onQuery(value);
+  };
+  const openResult = () => {
+    updateQuery('');
+    onNavigate();
+  };
 
   return (
     <div className="search" role="search">
@@ -230,6 +280,7 @@ function SearchBox({ query, onQuery, onNavigate }: { query: string; onQuery: (q:
         <Search />
       </span>
       <Input
+        ref={input}
         id="doc-search"
         type="search"
         placeholder="Search"
@@ -237,22 +288,22 @@ function SearchBox({ query, onQuery, onNavigate }: { query: string; onQuery: (q:
         value={query}
         maxLength={200}
         className="search-input"
-        onChange={(event) => onQuery(event.target.value)}
+        onChange={(event) => updateQuery(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && query !== '') {
             event.stopPropagation();
-            onQuery('');
+            updateQuery('');
           }
         }}
       />
-      {query.trim() !== '' ? (
+      {trimmed !== '' ? (
         <div className="search-results" aria-live="polite">
-          {state.kind === 'searching' ? <p className="search-status">Searching…</p> : null}
-          {state.kind === 'failed' ? <p className="search-status">{state.message}</p> : null}
-          {state.kind === 'done' && state.results.length === 0 ? (
+          {!current || state.kind === 'searching' ? <p className="search-status">Searching…</p> : null}
+          {current && state.kind === 'failed' ? <p className="search-status">{state.message}</p> : null}
+          {current && state.kind === 'done' && state.results.length === 0 ? (
             <p className="search-status">No loaded document matches “{state.query}”.</p>
           ) : null}
-          {state.kind === 'done' && state.results.length > 0 ? (
+          {current && state.kind === 'done' && state.results.length > 0 ? (
             <ul aria-label={`${state.results.length} results`}>
               {state.results.map((result) => (
                 <li key={result.id}>
@@ -260,10 +311,9 @@ function SearchBox({ query, onQuery, onNavigate }: { query: string; onQuery: (q:
                     to={documentPath(result.id)}
                     className="search-result"
                     data-doc-id={result.id}
-                    onClick={() => {
-                      onQuery('');
-                      onNavigate();
-                    }}
+                    onClick={openResult}
+                    readerLabel={result.title}
+                    readerBeforeNavigate={openResult}
                   >
                     <span className="search-title">{result.title}</span>
                     <span className="search-snippet">{result.snippet}</span>

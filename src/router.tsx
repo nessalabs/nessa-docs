@@ -3,6 +3,7 @@
 import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useSyncExternalStore } from 'react';
 
 import { stored, store } from './browser-storage';
+import { useReaderElement } from './live-reader/view';
 
 export type Route =
   | { readonly kind: 'home' }
@@ -18,6 +19,48 @@ const notify = () => listeners.forEach((listener) => listener());
 // they would do nothing. Each entry this app pushes carries its index; the
 // furthest index is kept for the tab's lifetime (sessionStorage survives reload).
 const FURTHEST_KEY = 'nessa-state-browser:furthest';
+type ReaderEntry = { readonly key: number; readonly href: string; readonly project: string | null; readonly route: Route };
+const readerEntries = new Map<number, ReaderEntry>();
+const agentPops = new WeakSet<PopStateEvent>();
+let entryKey = 0;
+let agentTraversal: { readonly entry: ReaderEntry; readonly finish: (matched: boolean) => void } | null = null;
+
+function rememberReaderEntry(url: URL, index: number, replace = false) {
+  if (!replace) for (const known of readerEntries.keys()) if (known >= index) readerEntries.delete(known);
+  const entry = { key: ++entryKey, href: url.href, project: url.searchParams.get('project'), route: parseRoute(url.pathname) };
+  readerEntries.set(index, entry);
+  return { index, readerEntry: entry.key };
+}
+
+export function isAgentPopState(event: PopStateEvent): boolean {
+  return agentPops.has(event);
+}
+
+export function traverseReaderHistory(
+  direction: -1 | 1, project: string, accepts: (route: Route) => boolean, signal: AbortSignal,
+): Promise<boolean> | null {
+  if (signal.aborted || agentTraversal) return null;
+  const index = entryIndex();
+  const current = readerEntries.get(index);
+  const next = readerEntries.get(index + direction);
+  if (!current || current.key !== window.history.state?.readerEntry || current.href !== window.location.href
+    || current.project !== project || next?.project !== project || !accepts(next.route)) return null;
+
+  return new Promise((resolve) => {
+    const cancel = () => resolve(false);
+    const finish = (matched: boolean) => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      agentTraversal = null;
+      resolve(matched && !signal.aborted);
+    };
+    const timer = window.setTimeout(() => finish(false), 2000);
+    agentTraversal = { entry: next, finish };
+    signal.addEventListener('abort', cancel, { once: true });
+    window.history.go(direction);
+  });
+}
+
 function entryIndex(): number {
   const state = window.history.state as { index?: unknown } | null;
   return typeof state?.index === 'number' ? state.index : 0;
@@ -56,6 +99,16 @@ if (typeof window !== 'undefined') {
 if (typeof window !== 'undefined' && typeof (window.history.state as { index?: unknown } | null)?.index !== 'number') {
   window.history.replaceState({ index: 0 }, '');
   store('sessionStorage', FURTHEST_KEY, '0');
+}
+if (typeof window !== 'undefined') {
+  window.history.replaceState({ ...window.history.state, ...rememberReaderEntry(new URL(window.location.href), entryIndex(), true) }, '');
+  window.addEventListener('popstate', (event) => {
+    if (!agentTraversal || !event.isTrusted) return;
+    const { entry, finish } = agentTraversal;
+    const matched = event.state?.readerEntry === entry.key && window.location.href === entry.href;
+    if (matched) agentPops.add(event);
+    finish(matched);
+  }, true);
 }
 let historySnapshot = { canGoBack: false, canGoForward: false };
 function readHistory() {
@@ -124,7 +177,11 @@ export function selectProject(id: string, replace = false) {
   const to = replace ? window.location.pathname + window.location.search + window.location.hash : '/';
   const url = new URL(to, window.location.href);
   url.searchParams.set('project', id);
-  if (replace) { window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash); notify(); }
+  if (replace) {
+    const state = rememberReaderEntry(url, entryIndex(), true);
+    window.history.replaceState({ ...window.history.state, ...state }, '', url.pathname + url.search + url.hash);
+    notify();
+  }
   else navigate(url.pathname + url.search + url.hash);
 }
 
@@ -133,14 +190,14 @@ export function navigate(to: string) {
   const index = entryIndex() + 1;
   if (url.pathname === window.location.pathname && url.search === window.location.search) {
     if (url.hash !== window.location.hash) {
-      window.history.pushState({ index }, '', url.pathname + url.search + url.hash);
+      window.history.pushState(rememberReaderEntry(url, index), '', url.pathname + url.search + url.hash);
       store('sessionStorage', FURTHEST_KEY, String(index));
     }
     scrollToHash(url.hash);
     notify();
     return;
   }
-  window.history.pushState({ index }, '', url.pathname + url.search + url.hash);
+  window.history.pushState(rememberReaderEntry(url, index), '', url.pathname + url.search + url.hash);
   store('sessionStorage', FURTHEST_KEY, String(index));
   notify();
 }
@@ -163,7 +220,11 @@ export function useNavigationListener(callback: () => void) {
   useEffect(() => subscribe(callback), [callback]);
 }
 
-export function AppLink({ to, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string }) {
+export function AppLink({ to, onClick, readerLabel, readerBeforeNavigate, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & {
+  to: string;
+  readerLabel?: string | true;
+  readerBeforeNavigate?: () => void;
+}) {
   const handle = (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event);
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -173,5 +234,12 @@ export function AppLink({ to, onClick, ...rest }: AnchorHTMLAttributes<HTMLAncho
     navigate(to);
   };
   const search = useSearch();
-  return <a href={projectHref(to, search)} onClick={handle} {...rest} />;
+  const href = projectHref(to, search);
+  const url = new URL(href, window.location.origin);
+  const route = parseRoute(url.pathname);
+  const action = readerLabel && route.kind === 'document' && url.searchParams.get('project') === new URLSearchParams(search).get('project')
+    ? { kind: 'link' as const, label: readerLabel === true ? '' : readerLabel, documentId: route.id, target: href,
+      activate: () => { readerBeforeNavigate?.(); navigate(to); } } : null;
+  const ref = useReaderElement<HTMLAnchorElement>(action);
+  return <a ref={ref} href={href} onClick={handle} {...rest} />;
 }

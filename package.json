@@ -21,6 +21,7 @@
     "build:mcp": "vite build --config vite.mcp.config.ts",
     "start:mcp": "node dist/server/server/mcp/main.js",
     "verify:mcp": "node verification/mcp-protocol.mjs && node verification/mcp-browser.mjs",
+    "verify:live-reader": "node verification/live-reader.mjs",
     "verify:mcp-project": "node verification/mcp-project.mjs",
     "verify:durable": "node verification/mcp-durable.mjs",
     "build:extension": "node extension/build.mjs",

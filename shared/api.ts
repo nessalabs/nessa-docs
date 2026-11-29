@@ -333,6 +333,7 @@ export interface DocumentResponse {
 export interface UnknownDocumentResponse {
   readonly error: 'unknown-document';
   readonly id: string;
+  readonly version?: string;
   /** Rejected files that declared this ID, so the 404 can say why. */
   readonly rejected: readonly CatalogIssue[];
 }

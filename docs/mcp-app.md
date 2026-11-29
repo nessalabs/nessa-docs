@@ -81,7 +81,7 @@ not install that connection or change host configuration.
 
 For restart-safe local saving, see [durable bundles](durable-bundles.md).
 
-### Read a local project without writing it
+## Read a local project without writing it
 
 For a trusted local stdio host, set `NESSA_DOCS_MCP_PROJECT=/absolute/path/to/project`
 in the MCP server environment. The directory must already contain a real
@@ -117,6 +117,33 @@ outside note folders or Git history. Symlinks and multiply-linked files are
 not read. Changing the selected directory identity requires a restart.
 The adapter checks file and path identity around reads; it isn't a sandbox
 against an untrusted local process that can race directory moves.
+
+## Control the standalone reader
+
+The stdio process can also control a paired local browser tab, separately from
+the bundle explorer. Set the same `NESSA_DOCS_LIVE_TOKEN` on the standalone
+server and the stdio process, using a secret of 32 random bytes encoded as 64
+lowercase hexadecimal characters. The stdio process connects only to
+`127.0.0.1`; set `NESSA_DOCS_LIVE_PORT` if the standalone server uses a
+port other than 4311. Without a token, the stdio process does not offer reader-control tools.
+
+After a person chooses **Allow agent control** in the tab, call `get_state`
+before calling navigation or interaction tools. More than one enabled reader
+is ambiguous, even if they show the same project. **Take control** or hand
+navigation revokes the grant. The paired host can receive one committed
+`state_changed` update over MCP logging for the takeover; it receives no
+continuing feed while control is off. The host needs to surface these logging
+notifications if it wants to pass them to its model.
+
+`open_source` can reveal an already available note preview in the reader and
+return its public label and repository-relative reference, never its contents
+or preview title. `type_text` only targets document search. A timed-out or
+disconnected action may have already changed the browser; read its state
+before retrying. See the [live reader state map](state/live-reader.md) for
+selection, revocation and error handling. These tools do not publish bundles
+into the local project.
+
+## Check a model
 
 `check_model` runs TLC on a page in the bundle, or on spec and config text
 passed in the call. It is the same checker as the app button. A finished check

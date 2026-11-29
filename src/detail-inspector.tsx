@@ -18,6 +18,7 @@ import { useEscapeLayer } from './layers';
 import { MarkdownBody } from './markdown';
 import { AppLink, documentPath } from './router';
 import { IconButton, QuietButton } from './ui';
+import { useReaderElement, useReaderRegistry } from './live-reader/view';
 
 export interface InspectorSelection {
   readonly key: number;
@@ -77,9 +78,14 @@ export function DetailInspector({
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const reader = useReaderRegistry();
+  const restoreExplanationFocus = useRef(false);
   // "Show full explanation" applies to the detail it was chosen on.
   const [fullFor, setFullFor] = useState<number | null>(null);
   const key = selection?.key ?? null;
+  const boundDetail = selection ? JSON.stringify([selection.key, selection.detail]) : undefined;
+  const closeControl = useReaderElement<HTMLButtonElement>(selection
+    ? { kind: 'button', label: 'Close details', target: boundDetail, activate: onClose } : null);
 
   // Open, close, or move between pane and dialog; focus goes to the title.
   useLayoutEffect(() => {
@@ -136,6 +142,20 @@ export function DetailInspector({
   const showFull = level === 'full' || fullFor === key;
   const shown = showFull ? body : overview;
   const more = !showFull && contentCount(overview) < contentCount(body);
+  const showExplanation = () => {
+    restoreExplanationFocus.current = true;
+    setFullFor(key);
+  };
+  useLayoutEffect(() => {
+    if (restoreExplanationFocus.current && showFull) {
+      restoreExplanationFocus.current = false;
+      scroller.current?.focus({ preventScroll: true });
+    }
+    const control = dialog.current?.querySelector('button[data-action="show-full"]');
+    if (control && more) return reader?.registerElement(control, {
+      kind: 'button', label: 'Show full explanation', target: boundDetail, activate: showExplanation,
+    });
+  });
   const target = selection?.detail.target;
   const linked = target?.kind === 'node' && Object.hasOwn(diagramLinks, target.node) ? (diagramLinks[target.node] as Crumb) : null;
   const slug = section ? slugs.get(section.heading) : undefined;
@@ -167,7 +187,7 @@ export function DetailInspector({
             <h2 id={titleId} ref={heading} tabIndex={-1} className="inspector-title">
               {section.title}
             </h2>
-            <IconButton label="Close details" onClick={onClose} data-action="close-details" className="inspector-close">
+            <IconButton ref={closeControl} label="Close details" onClick={onClose} data-action="close-details" className="inspector-close">
               <X />
             </IconButton>
             {target.kind === 'edge' ? (
@@ -181,7 +201,7 @@ export function DetailInspector({
               </p>
             )}
             {linked ? (
-              <AppLink to={documentPath(linked.id)} className="inspector-open" data-action="open-linked-document">
+              <AppLink to={documentPath(linked.id)} className="inspector-open" data-action="open-linked-document" readerLabel readerBeforeNavigate={onFollowLink}>
                 Open {linked.title}
               </AppLink>
             ) : null}
@@ -192,9 +212,12 @@ export function DetailInspector({
               slugs={NO_SLUGS}
               links={links}
               className="prose inspector-prose"
+              readerLinks
+              readerBeforeNavigate={onFollowLink}
               diagram={(index) => (
                 <p className="inspector-chart">
-                  <AppLink to={detailsHref(chartAnchor(chartsBefore + index))} data-action="inspector-chart" data-diagram-index={chartsBefore + index}>
+                  <AppLink to={detailsHref(chartAnchor(chartsBefore + index))} data-action="inspector-chart" data-diagram-index={chartsBefore + index}
+                    readerLabel readerBeforeNavigate={onFollowLink}>
                     Open chart {chartsBefore + index + 1} in Details
                   </AppLink>
                 </p>
@@ -202,18 +225,14 @@ export function DetailInspector({
             />
             {more ? (
               <QuietButton
-                onClick={() => {
-                  setFullFor(selection.key);
-                  // The button goes; keep the reader in the explanation it opened.
-                  requestAnimationFrame(() => scroller.current?.focus({ preventScroll: true }));
-                }}
+                onClick={showExplanation}
                 data-action="show-full"
                 className="inspector-more"
               >
                 Show full explanation
               </QuietButton>
             ) : null}
-            <AppLink to={detailsHref(slug)} className="inspector-section-link" data-action="inspector-section">
+            <AppLink to={detailsHref(slug)} className="inspector-section-link" data-action="inspector-section" readerLabel readerBeforeNavigate={onFollowLink}>
               Show this section in Details
             </AppLink>
           </div>

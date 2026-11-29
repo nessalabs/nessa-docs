@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Token, Tokens } from 'marked';
 import { ChevronRight, ListTree } from 'lucide-react';
-import type { CatalogIssue, DocumentResponse, DocumentSummary, LinkTarget, ResolvedReference, UnknownDocumentResponse } from '../shared/api';
+import type { CatalogIssue, DiagramDetail, DocumentResponse, DocumentSummary, LinkTarget, ResolvedReference, UnknownDocumentResponse } from '../shared/api';
 import { useProjectReads } from './project-opening/project-context';
 import { groupByKind, KIND_NAME, KIND_SINGULAR } from './kinds';
 import { lexMarkdown, markdownSections } from '../shared/markdown';
@@ -29,29 +29,28 @@ import { RuleBadge, RuleCheckControls, RulePath, ruleVerification, useRuleDisclo
 import type { ProjectReads } from './project-opening/read-port';
 import { useEscapeLayer } from './layers';
 import { useNarrow } from './viewport';
+import { useReaderRegistry } from './live-reader/view';
 
 type PageState =
   | { readonly kind: 'loading'; readonly id: string }
-  | { readonly kind: 'loaded'; readonly id: string; readonly response: DocumentResponse }
+  | { readonly kind: 'loaded'; readonly id: string; readonly response: DocumentResponse; readonly generation: number }
   | { readonly kind: 'unknown'; readonly id: string; readonly response: UnknownDocumentResponse }
   | { readonly kind: 'failed'; readonly id: string; readonly message: string };
 
-const responseCache = new Map<string, DocumentResponse>();
-
-function responseKey(version: string, id: string): string {
-  return `${version}\0${id}`;
+function responseKey(generation: number, version: string, id: string): string {
+  return `${generation}\0${version}\0${id}`;
 }
 
-function recallResponse(version: string, id: string): DocumentResponse | null {
-  return responseCache.get(responseKey(version, id)) ?? null;
+function recallResponse(cache: Map<string, DocumentResponse>, generation: number, version: string, id: string): DocumentResponse | null {
+  return cache.get(responseKey(generation, version, id)) ?? null;
 }
 
-function rememberResponse(response: DocumentResponse): void {
-  const prefix = `${response.version}\0`;
+function rememberResponse(responseCache: Map<string, DocumentResponse>, generation: number, response: DocumentResponse): void {
+  const prefix = `${generation}\0${response.version}\0`;
   for (const key of [...responseCache.keys()]) {
     if (!key.startsWith(prefix)) responseCache.delete(key);
   }
-  responseCache.set(responseKey(response.version, response.document.id), response);
+  responseCache.set(responseKey(generation, response.version, response.document.id), response);
 }
 
 function documentTokens(body: string, title: string): Token[] {
@@ -74,34 +73,36 @@ function pageReady(response: DocumentResponse, appearance: Appearance): boolean 
   return diagramSources(response).every((source) => diagramReady(source, appearance));
 }
 
-export function DocumentPage(props: { id: string; catalogVersion: string; onStaleCatalog: () => void; focusOnLoad: boolean }) {
+export function DocumentPage(props: { id: string; catalogVersion: string; refreshGeneration?: number; onStaleCatalog: () => void; focusOnLoad: boolean }) {
   const api = useProjectReads();
   const appearance = useAppearance();
-  const { id, catalogVersion, onStaleCatalog, focusOnLoad } = props;
+  const { id, catalogVersion, refreshGeneration = 0, onStaleCatalog, focusOnLoad } = props;
   const [state, setState] = useState<PageState>({ kind: 'loading', id });
   const [attempt, setAttempt] = useState(0);
+  const [cache] = useState(() => new Map<string, DocumentResponse>());
   const appearanceNow = useRef(appearance);
   appearanceNow.current = appearance;
-  const ready = recallResponse(catalogVersion, id);
-  if (ready && (state.kind !== 'loaded' || state.id !== id || state.response !== ready) && pageReady(ready, appearance)) {
-    setState({ kind: 'loaded', id, response: ready });
+  const ready = recallResponse(cache, refreshGeneration, catalogVersion, id);
+  if (ready && (state.kind !== 'loaded' || state.id !== id || state.response !== ready || state.generation !== refreshGeneration) && pageReady(ready, appearance)) {
+    setState({ kind: 'loaded', id, response: ready, generation: refreshGeneration });
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    const cached = recallResponse(catalogVersion, id);
+    const cached = recallResponse(cache, refreshGeneration, catalogVersion, id);
     const deliver = async (response: DocumentResponse) => {
-      rememberResponse(response);
+      if (response.version !== catalogVersion) { onStaleCatalog(); return; }
       const theme = appearanceNow.current;
       for (const source of diagramSources(response)) {
         if (controller.signal.aborted) return;
         await warmDiagram(source, theme);
       }
       if (controller.signal.aborted) return;
-      setState({ kind: 'loaded', id, response });
+      rememberResponse(cache, refreshGeneration, response);
+      setState({ kind: 'loaded', id, response, generation: refreshGeneration });
     };
     if (cached && pageReady(cached, appearanceNow.current)) {
-      setState({ kind: 'loaded', id, response: cached });
+      setState({ kind: 'loaded', id, response: cached, generation: refreshGeneration });
       return () => controller.abort();
     }
     if (cached) {
@@ -112,28 +113,30 @@ export function DocumentPage(props: { id: string; catalogVersion: string; onStal
       (outcome) => {
         if (controller.signal.aborted) return;
         if (outcome.kind === 'ok') return deliver(outcome.value);
-        if (outcome.kind === 'unknown-document') setState({ kind: 'unknown', id, response: outcome.value });
+        if (outcome.kind === 'unknown-document') {
+          if (outcome.value.version !== undefined && outcome.value.version !== catalogVersion) onStaleCatalog();
+          else setState({ kind: 'unknown', id, response: outcome.value });
+        }
+        else if (refreshGeneration > 0) setState((current) => current.kind === 'loaded' && current.id === id
+          ? current
+          : { kind: 'failed', id, message: outcome.message });
         else setState({ kind: 'failed', id, message: outcome.message });
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, [id, attempt, catalogVersion, api]);
-
-  const loadedVersion = state.kind === 'loaded' && state.id === id ? state.response.version : null;
-  useEffect(() => {
-    if (loadedVersion !== null && loadedVersion !== catalogVersion) onStaleCatalog();
-  }, [loadedVersion, catalogVersion, onStaleCatalog]);
+  }, [id, attempt, catalogVersion, refreshGeneration, api, onStaleCatalog, cache]);
 
   if (state.kind === 'loaded') {
     const pending = state.id !== id;
     return (
       <DocumentView
-        key={`${state.id}:${state.response.version}`}
+        key={state.id}
         response={state.response}
         focusOnLoad={focusOnLoad && !pending}
         pending={pending}
-        onChecked={() => setAttempt((n) => n + 1)}
+        readerReady={!pending && state.generation === refreshGeneration && state.response.version === catalogVersion}
+        onChecked={onStaleCatalog}
       />
     );
   }
@@ -220,8 +223,25 @@ function locationParts(searchAndHash: string): { search: string; hash: string } 
   return { search: searchAndHash.slice(0, hashAt), hash: searchAndHash.slice(hashAt) };
 }
 
-function DocumentView({ response, focusOnLoad, onChecked, pending }: { response: DocumentResponse; focusOnLoad: boolean; onChecked: () => void; pending: boolean }) {
+function selectionIdentity(detail: DiagramDetail): string {
+  const target = detail.target;
+  return JSON.stringify([detail.family, detail.section.title,
+    ...(target.kind === 'node' ? ['node', target.node] : ['edge', target.from, target.to, target.label])]);
+}
+
+function detailInvoker(root: HTMLElement | null, key: string | null, preferred: Element | null): Element | null {
+  if (!root || key === null) return null;
+  if (preferred && root.contains(preferred) && preferred.getAttribute('data-detail-key') === key) return preferred;
+  const matches = [...root.querySelectorAll('.diagram [role][data-detail-key]')].filter((element) => element.getAttribute('data-detail-key') === key);
+  return matches.length === 1 ? matches[0] ?? null : null;
+}
+
+function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }: {
+  response: DocumentResponse; focusOnLoad: boolean; onChecked: () => void; pending: boolean; readerReady: boolean;
+}) {
   const { document, breadcrumbs, children, sources, issues } = response;
+  const reader = useReaderRegistry();
+  const readerRoot = useRef<HTMLDivElement>(null);
   // Closed on every document: DocumentView is keyed by document, so this starts false each time.
   const [provenanceOpen, setProvenanceOpen] = useState(false);
   const provenance = useRef<HTMLDetailsElement>(null);
@@ -258,18 +278,18 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
     [document.id],
   );
   const setView = (next: View) => {
-    if (pending || next === view) return;
+    if (pending || (next === 'diagrams' && diagrams.length === 0)) return false;
+    if (next === view) return true;
     navigate(next === 'details' ? detailsHref() : `${documentPath(document.id)}?view=${next}`);
+    return true;
   };
 
   // The details inspector (design table in verification/CHECKLIST.md, "Diagram details").
-  // One selection per page; it closes whenever the element it came from is redrawn or
-  // removed (view or theme change), on any move in this tab's location (a link followed
-  // from the inspector, Back/Forward), and DocumentView remounts per document version.
+  // Keep the same authored selection through a background refresh, not its old array index.
   const level = useDiagramDetail();
   const appearance = useAppearance();
   const narrow = useNarrow();
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<{ detail: DiagramDetail; binding: string; chart: string | undefined; unique: boolean } | null>(null);
   const [ruleNode, setRuleNode] = useState<string | null>(null);
   const ruleMarks = useMemo(() => {
     const marks = new Map<string, { rule: string; path: readonly string[] }[]>();
@@ -289,6 +309,23 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
   );
   const [expandedCharts, setExpandedCharts] = useState(0);
   const invoker = useRef<Element | null>(null);
+  const [peekSelection, setPeek] = useState<
+    | { kind: 'reference'; key: string; target: string }
+    | { kind: 'overview'; id: string }
+    | null
+  >(null);
+  const peek = useMemo<ResolvedReference | null>(() => {
+    if (!peekSelection) return null;
+    if (peekSelection.kind === 'reference') {
+      const { key, target } = peekSelection;
+      const current = Object.hasOwn(response.references, key) ? response.references[key] : undefined;
+      return current?.preview && JSON.stringify(current.target) === target ? current : null;
+    }
+    const { id } = peekSelection;
+    const preview = Object.hasOwn(response.linkedOverviews, id) ? response.linkedOverviews[id] : undefined;
+    return preview ? { rule: 'page', label: 'Overview', target: { kind: 'document', id, fragment: null }, preview } : null;
+  }, [peekSelection, response.references, response.linkedOverviews]);
+  const peekFrom = useRef<HTMLElement | null>(null);
   // Where focus goes once the inspector has closed: the element it came from, or the link's destination.
   const focusAfterClose = useRef<Element | 'destination' | null>(null);
   const [paneLeft, setPaneLeft] = useState<number | null>(null);
@@ -301,11 +338,22 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
     return byDiagram;
   }, [response.diagramDetails]);
   const selectDetail = useCallback((key: number, element: Element) => {
+    const detail = response.diagramDetails[key];
+    if (!detail) return;
     invoker.current = element;
-    setSelected(key);
-  }, []);
+    peekFrom.current = null;
+    setPeek(null);
+    const binding = selectionIdentity(detail);
+    setSelected({
+      detail, binding, chart: diagrams[detail.diagram]?.source,
+      unique: response.diagramDetails.filter((item) => selectionIdentity(item) === binding).length === 1,
+    });
+  }, [diagrams, response.diagramDetails]);
   const closeDetail = useCallback(() => {
-    focusAfterClose.current = invoker.current;
+    const root = readerRoot.current;
+    const key = root?.querySelector('dialog.detail-inspector[open] [data-detail-key]')?.getAttribute('data-detail-key') ?? null;
+    if (key === null) return;
+    focusAfterClose.current = detailInvoker(root, key, invoker.current) ?? title.current;
     invoker.current = null;
     setSelected(null);
   }, []);
@@ -316,16 +364,16 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
   }, []);
   const onExpandedChange = useCallback((expanded: boolean) => setExpandedCharts((n) => n + (expanded ? 1 : -1)), []);
   // A reference pill's peek: one at a time; opening it closes the details inspector, and the reverse.
-  const [peek, setPeek] = useState<ResolvedReference | null>(null);
-  const peekFrom = useRef<HTMLElement | null>(null);
   const references = useMemo<PageReferences>(() => ({
     rules: response.referenceRules,
     resolved: response.references,
     onPeek: (reference, from) => {
+      const found = Object.entries(response.references).find(([, current]) => current === reference);
+      if (!found) return;
       invoker.current = null;
       setSelected(null);
       peekFrom.current = from;
-      setPeek(reference);
+      setPeek({ kind: 'reference', key: found[0], target: JSON.stringify(reference.target) });
     },
   }), [response.referenceRules, response.references]);
   const closePeek = useCallback(() => {
@@ -334,6 +382,12 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
     peekFrom.current = null;
     if (from?.isConnected) from.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (peekSelection && !peek) {
+      peekFrom.current = null;
+      setPeek(null);
+    }
+  }, [peekSelection, peek]);
   // A chart node that links to a page shows that page's overview in the same peek; the peek offers the page.
   const previewDocument = useCallback((id: string, element: Element) => {
     const overview = Object.hasOwn(response.linkedOverviews, id) ? response.linkedOverviews[id] : undefined;
@@ -344,7 +398,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
     invoker.current = null;
     setSelected(null);
     peekFrom.current = element instanceof HTMLElement || element instanceof SVGElement ? (element as HTMLElement) : null;
-    setPeek({ rule: 'page', label: 'Overview', target: { kind: 'document', id, fragment: null }, preview: overview });
+    setPeek({ kind: 'overview', id });
   }, [response.linkedOverviews]);
   // A side panel (details or peek) closes on a click outside it: a press and release that does not move,
   // so panning a chart beside it keeps it open. A press on a control does what that control does instead
@@ -374,10 +428,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
       window.removeEventListener('pointerup', onUp, true);
     };
   }, [sideOpen]);
-  useEffect(() => {
-    if (selected !== null) setPeek(null);
-  }, [selected]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     invoker.current = null;
     setSelected(null);
     setPeek(null);
@@ -407,8 +458,20 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
       target.kind === 'anchor' ? { kind: 'document', id: document.id, fragment: target.fragment } : target,
     ]));
   }, [response.links, document.id]);
-  const selection =
-    selected !== null && response.diagramDetails[selected] ? { key: selected, detail: response.diagramDetails[selected] } : null;
+  const selectedIndex = useMemo(() => {
+    if (!selected) return -1;
+    const original = response.diagramDetails.indexOf(selected.detail);
+    if (original >= 0) return original;
+    const matches = response.diagramDetails.flatMap((detail, key) => selectionIdentity(detail) === selected.binding ? [{ key, detail }] : []);
+    const sameChart = matches.filter(({ detail }) => diagrams[detail.diagram]?.source === selected.chart);
+    if (sameChart.length === 1) return sameChart[0]!.key;
+    return selected.unique && matches.length === 1 ? matches[0]!.key : -1;
+  }, [diagrams, selected, response.diagramDetails]);
+  const selectedDetail = response.diagramDetails[selectedIndex];
+  const selection = selectedDetail ? { key: selectedIndex, detail: selectedDetail } : null;
+  useEffect(() => {
+    if (selected !== null && selectedIndex < 0) setSelected(null);
+  }, [selected, selectedIndex]);
   const chart = (index: number, authored: string, canvas: boolean, caption: Heading | null | undefined, fence: FenceCard) => {
     const card = cardFor(fence.card, authored, response.cards);
     const source = drawnSource(card, authored);
@@ -447,8 +510,10 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
 
   useEffect(() => {
     window.document.title = `${document.title} · Nessa Docs`;
+  }, [document.title]);
+  useEffect(() => {
     if (focusOnLoad) title.current?.focus({ preventScroll: true });
-  }, [document.title, focusOnLoad]);
+  }, [focusOnLoad]);
 
   // On arrival and on every view change: the named section, or the top.
   // Diagrams above the section finish rendering after this runs and push it
@@ -481,6 +546,23 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
       stop();
     };
   }, [view, hash]);
+
+  useLayoutEffect(() => {
+    const root = readerRoot.current;
+    if (!root || pending || !readerReady) return;
+    const from = peekFrom.current;
+    const source = peek?.target.kind === 'repo-file' && peek.target.exists && peek.preview?.file === peek.target.path
+      && from?.isConnected && root.querySelector('dialog.reference-peek[open]')
+      ? { from, path: peek.target.path } : null;
+    return reader?.registerDocument({
+      root, id: document.id, location, view,
+      sections: headings.map(({ text, slug }) => ({ heading: text, anchor: slug })),
+      get selected() { return selection ? detailInvoker(root, String(selection.key), invoker.current) : peek ? from : null; },
+      source, setView,
+      goToSection: (anchor) => navigate(detailsHref(anchor)),
+      closeDetail: peek ? closePeek : closeDetail,
+    });
+  });
 
   const outline = headings.filter((heading) => heading.depth <= 3);
   const summaryRepeatsTitle = document.summary.trim().toLowerCase() === document.title.trim().toLowerCase();
@@ -527,6 +609,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
       />
       <div
         className="page document-layout"
+        ref={readerRoot}
         data-doc-id={document.id}
         data-view={view}
         aria-busy={pending ? true : undefined}
@@ -593,6 +676,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
                 slugs={slugs}
                 links={response.links}
                 references={references}
+                readerLinks
                 diagram={(index, source, fence) => chart(index, source, false, null, fence)}
               />
               {document.kind === 'system' ? childList : null}
@@ -672,7 +756,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending }: { response:
           onFollowLink={followLink}
           onPlaced={onPlaced}
         />
-        <ReferencePeek reference={peek} modal={narrow || expandedCharts > 0} onClose={closePeek} />
+        <ReferencePeek reference={peek} selection={JSON.stringify(peekSelection)} modal={narrow || expandedCharts > 0} onClose={closePeek} />
       </div>
     </>
   );

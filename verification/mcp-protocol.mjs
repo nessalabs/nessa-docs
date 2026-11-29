@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { verifyLiveMcpProtocol } from './mcp-live-protocol.mjs';
 const root = new URL('../', import.meta.url);
 export async function connectDocs(ui = true, supportedProtocolVersions, storeDirectory, projectEnvironment = {}) {
   const client = new Client({ name: 'nessa-docs-verifier', version: '1.0.0' }, {
@@ -19,6 +20,7 @@ export async function verifyProtocol() {
   for (const ui of [false, true]) {
     const client = await connectDocs(ui);
     try {
+      assert.equal(client.getServerCapabilities().logging, undefined);
       const { tools } = await client.listTools();
       assert.deepEqual(tools.map((tool) => tool.name).sort(), ['check_model', 'read_config', 'read_docs', 'replace_docs', 'show_docs']);
       const checker = await client.callTool({ name: 'check_model', arguments: { action: 'status' } });
@@ -48,4 +50,7 @@ export async function verifyProtocol() {
   }
   console.log(JSON.stringify({ check: 'MCP stdio: negotiation, schema, create, show, conflict, resource CSP, text fallback', ok: true }));
 }
-if (process.argv[1] === new URL(import.meta.url).pathname) await verifyProtocol();
+if (process.argv[1] === new URL(import.meta.url).pathname) {
+  await verifyProtocol();
+  await verifyLiveMcpProtocol();
+}

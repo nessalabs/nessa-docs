@@ -10,6 +10,7 @@ sources:
   - src/app.tsx
 diagramLinks:
   Work: track-work
+  Live: live-reader
 ---
 
 # Nessa Docs
@@ -26,9 +27,12 @@ flowchart LR
     Pages[Pages in docs/state] --> Catalog[Catalog and Health]
     Work[Work records in docs/state/work] --> Catalog
     Catalog --> Reader[Reader and MCP explorer]
+    Catalog --> Live[Live updates and reader control]
 ```
 
 - [Track work on a chart](track-work/README.md): how agents record progress, and how
   the reader shows it.
+- [Live reader](live-reader.md): how a local tab sees edits and allows a paired
+  MCP process to operate the reader.
 - [Read project docs through MCP](mcp-project.md): how to find and validate a
   project's documentation without giving MCP write access.

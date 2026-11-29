@@ -2,7 +2,7 @@
 // reading pane on wide windows, resizable there; a drawer on narrow ones), and
 // chooses the page for the current route.
 
-import { type CSSProperties, useCallback, useEffect, useMemo, useContext, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useContext, useRef, useState, useSyncExternalStore } from 'react';
 import type { CatalogResponse } from '../shared/api';
 import type { ProjectOutcome } from '../shared/projects';
 import { ProjectContext } from './project-opening/project-context';
@@ -19,6 +19,9 @@ import { clampSidebarWidth, readSidebarWidth, storeSidebarWidth } from './sideba
 import { QuietButton } from './ui';
 import { useEscapeLayer } from './layers';
 import { useNarrow } from './viewport';
+import { ReaderConsent } from './live-reader/consent';
+import type { ConnectReader, ReaderControlStatus, ReaderRefreshStatus } from './live-reader/connection';
+import { ReaderViewProvider, useReaderView } from './live-reader/view';
 
 /**
  * The one catalog read (verification/CHECKLIST.md, "Settings and the catalog
@@ -27,7 +30,7 @@ import { useNarrow } from './viewport';
  */
 export type CatalogState =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'loaded'; readonly catalog: CatalogResponse; readonly reloading: boolean; readonly readAt: number }
+  | { readonly kind: 'loaded'; readonly catalog: CatalogResponse; readonly reloading: boolean; readonly readAt: number; readonly refreshGeneration?: number }
   | { readonly kind: 'failed'; readonly message: string; readonly reloading: boolean };
 
 const SIDEBAR_KEY = 'nessa-state-browser:sidebar';
@@ -51,16 +54,16 @@ function ProjectSelection({ id, source }: { id: string | null; source: ProjectSo
   }, [id, source]);
   const reads = useMemo(() => id === null ? null : source.reads(id), [id, source]);
   return reads !== null && state?.kind === 'opened'
-    ? <ProjectContext.Provider value={reads}><ProjectApp source={source} projectTitle={state.project.title} /></ProjectContext.Provider>
+    ? <ProjectContext.Provider value={reads}><ProjectApp source={source} projectId={id} projectTitle={state.project.title} /></ProjectContext.Provider>
     : <ProjectApp key="unselected" source={source} unselected={state} />;
 }
 
-function ProjectApp({ source, unselected, projectTitle = null }: { source: ProjectSource; unselected?: ProjectOutcome | null; projectTitle?: string | null }) {
+function ProjectApp({ source, unselected, projectId = null, projectTitle = null }: { source: ProjectSource; unselected?: ProjectOutcome | null; projectId?: string | null; projectTitle?: string | null }) {
   const api = useContext(ProjectContext);
   const pathname = usePathname();
   const route = parseRoute(pathname);
   const [catalogState, setCatalogState] = useState<CatalogState>({ kind: 'loading' });
-  const [reloads, setReloads] = useState(0);
+  const [reloads, setReloads] = useState({ number: 0, background: false });
   const narrow = useNarrow();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [docked, setDocked] = useState(() => window.localStorage.getItem(SIDEBAR_KEY) !== 'hidden');
@@ -84,15 +87,18 @@ function ProjectApp({ source, unselected, projectTitle = null }: { source: Proje
     api.catalog(controller.signal).then(
       (outcome) => {
         if (controller.signal.aborted) return;
-        if (outcome.kind === 'ok') setCatalogState({ kind: 'loaded', catalog: outcome.value, reloading: false, readAt: Date.now() });
-        else setCatalogState({ kind: 'failed', message: outcome.kind === 'failed' ? outcome.message : 'Catalog not found', reloading: false });
+        if (outcome.kind === 'ok') setCatalogState({ kind: 'loaded', catalog: outcome.value, reloading: false, readAt: Date.now(), refreshGeneration: reloads.number });
+        else setCatalogState((current) => reloads.background && current.kind === 'loaded'
+          ? { ...current, reloading: false }
+          : { kind: 'failed', message: outcome.kind === 'failed' ? outcome.message : 'Catalog not found', reloading: false });
       },
       () => undefined,
     );
     return () => controller.abort();
   }, [reloads, api]);
 
-  const reload = useCallback(() => setReloads((n) => n + 1), []);
+  const reload = useCallback(() => setReloads((current) => ({ number: current.number + 1, background: false })), []);
+  const refresh = useCallback(() => setReloads((current) => ({ number: current.number + 1, background: true })), []);
 
   // The width rule is sidebar-width.ts's; every committed width passes through it once here.
   const commitSidebarWidth = useCallback((width: number) => {
@@ -132,8 +138,22 @@ function ProjectApp({ source, unselected, projectTitle = null }: { source: Proje
 
   const catalog = catalogState.kind === 'loaded' ? catalogState.catalog : null;
   const currentId = route.kind === 'document' ? route.id : route.kind === 'home' ? (catalog?.rootId ?? null) : null;
+  const view = useReaderView({ projectId, catalog, route, documentId: currentId, search: api?.search });
+  const [control, setControl] = useState<ReaderControlStatus>('hidden');
+  const [watchStatus, setWatchStatus] = useState<ReaderRefreshStatus>('active');
+  const canEnable = useSyncExternalStore(view.subscribe, () => control === 'available'
+    && watchStatus !== 'unavailable' && watchStatus !== 'reconnecting' && Boolean(view.snapshot()?.page));
+  const live = useRef<ReturnType<ConnectReader> | null>(null);
+  const connect = api?.connectLiveReader;
+  useEffect(() => {
+    if (!connect) return;
+    const connection = connect({ changed: refresh, view, status: setControl, refreshStatus: setWatchStatus });
+    live.current = connection;
+    return () => { live.current = null; connection.close(); };
+  }, [connect, refresh, view]);
 
   return (
+    <ReaderViewProvider value={connect ? view : null}>
     <div
       ref={shell}
       className="shell"
@@ -145,6 +165,13 @@ function ProjectApp({ source, unselected, projectTitle = null }: { source: Proje
         Skip to content
       </a>
       <AppBar ref={toggleRef} sidebarOpen={sidebarOpen} onToggleSidebar={toggleSidebar} onHome={() => closeDrawer(false)} />
+      <div className="reader-controls">
+        {currentId !== null || control === 'armed' ? <ReaderConsent status={control} canEnable={canEnable} enable={() => live.current?.enable()} takeControl={() => live.current?.takeControl()} /> : null}
+        {watchStatus !== 'active' ? <p className="reader-refresh-status" role="status">{watchStatus === 'reconnecting'
+          ? 'Reconnecting live updates…'
+          : watchStatus === 'partial' ? 'Some documentation changes may need a manual reload.'
+            : 'Live file updates are unavailable for this project.'}</p> : null}
+      </div>
       <aside
         id="sidebar"
         ref={sidebar}
@@ -189,24 +216,26 @@ function ProjectApp({ source, unselected, projectTitle = null }: { source: Proje
             </div>
           </>
         ) : (
-          <Page route={route} catalog={catalog} onStaleCatalog={reload} focusOnLoad={pathname !== firstPath.current} />
+          <Page route={route} catalog={catalog} refreshGeneration={catalogState.kind === 'loaded' ? catalogState.refreshGeneration ?? 0 : 0} onStaleCatalog={refresh} focusOnLoad={pathname !== firstPath.current} />
         )}
       </main>
     </div>
+    </ReaderViewProvider>
   );
 }
 
 function Page(props: {
   route: Exclude<Route, { kind: 'settings' | 'open-project' }>;
   catalog: CatalogResponse;
+  refreshGeneration: number;
   onStaleCatalog: () => void;
   focusOnLoad: boolean;
 }) {
-  const { route, catalog, onStaleCatalog, focusOnLoad } = props;
+  const { route, catalog, refreshGeneration, onStaleCatalog, focusOnLoad } = props;
   switch (route.kind) {
     case 'home':
       return catalog.rootId ? (
-        <DocumentPage id={catalog.rootId} catalogVersion={catalog.version} onStaleCatalog={onStaleCatalog} focusOnLoad={focusOnLoad} />
+        <DocumentPage id={catalog.rootId} catalogVersion={catalog.version} refreshGeneration={refreshGeneration} onStaleCatalog={onStaleCatalog} focusOnLoad={focusOnLoad} />
       ) : (
         <>
           <Titlebar current="No system document" />
@@ -219,7 +248,7 @@ function Page(props: {
       );
     case 'document':
       return (
-        <DocumentPage id={route.id} catalogVersion={catalog.version} onStaleCatalog={onStaleCatalog} focusOnLoad={focusOnLoad} />
+        <DocumentPage id={route.id} catalogVersion={catalog.version} refreshGeneration={refreshGeneration} onStaleCatalog={onStaleCatalog} focusOnLoad={focusOnLoad} />
       );
     case 'not-found':
       return <NotFoundPage path={route.path} />;

@@ -11,6 +11,7 @@ import { createCheckerCache } from '../model-check/cache.js';
 import { diagramNodeIds } from '../model-check/nodes.js';
 import { withModelCheck } from '../model-check/record.js';
 import { createModelCheckService, type ModelCheckService } from '../model-check/service.js';
+import { registerLiveReader, type LiveReaderBridge } from './live-reader.js';
 import { ProjectDocs, PROJECT_EDIT_GUIDE } from './project-docs.js';
 
 export const UI_URI = 'ui://nessa-docs/explorer-v1.html';
@@ -56,7 +57,7 @@ const checkOutputSchema = portableSchema(z.object({
   snapshot: snapshotSchema.nullable(),
 }));
 
-export function createDocsMcpServer(html: string, source: DocumentBundle | ProjectDocs = new DocumentBundle(), modelChecks = modelChecksFor()) {
+export function createDocsMcpServer(html: string, source: DocumentBundle | ProjectDocs = new DocumentBundle(), modelChecks = modelChecksFor(), liveReader?: LiveReaderBridge) {
   const project = source instanceof ProjectDocs ? source : null;
   const bundle = source instanceof DocumentBundle ? source : null;
   const server = new McpServer({ name: 'nessa-docs', version: '0.1.0' }, { supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2024-11-05'] });
@@ -159,6 +160,7 @@ export function createDocsMcpServer(html: string, source: DocumentBundle | Proje
       'openai/ui': { entrypoints: [{ type: 'thread' }] },
     },
   }, () => safely(() => project ? project.read() : bundle?.readOptional() ?? null));
+  if (liveReader) registerLiveReader(server, liveReader);
   return server;
 }
 

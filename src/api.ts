@@ -5,6 +5,7 @@ import type { ProjectOutcome, FolderPickOutcome, FolderPickerStatus } from '../s
 import type { Fetched, ProjectSource } from './project-opening/read-port';
 import type { CatalogResponse, DocumentResponse, SearchResponse, UnknownDocumentResponse } from '../shared/api';
 import type { CheckerStatus, ModelCheckRunView } from '../shared/model-check';
+import { createReaderConnection } from './live-reader/connection';
 
 async function getJson<T>(path: string, signal: AbortSignal | undefined, request: typeof fetch): Promise<Fetched<T>> {
   let response: Response;
@@ -63,6 +64,7 @@ export function createHttpProjectSource(request: typeof fetch): ProjectSource {
     reads(id) {
       const scoped = (path: string) => `${path}${path.includes('?') ? '&' : '?'}project=${encodeURIComponent(id)}`;
       return {
+        connectLiveReader: createReaderConnection(id, request),
         catalog: (signal) => getJson<CatalogResponse>(scoped('/api/catalog'), signal, request),
         document: (doc, signal) => getJson<DocumentResponse>(scoped(`/api/documents/${encodeURIComponent(doc)}`), signal, request),
         search: (query, signal) => getJson<SearchResponse>(scoped(`/api/search?q=${encodeURIComponent(query)}`), signal, request),

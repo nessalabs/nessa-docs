@@ -46,6 +46,18 @@ describe('project HTTP admission (P4)', () => {
     const reply = await handleRequest(dependencies, { ...request, body: '{"path":"/missing"}' });
     expect(reply.status).toBe(422); expect(value(reply)).toMatchObject({ kind: 'refused', error: 'invalid-project' });
   });
+  it('does not retarget a selected read when its canonical project root changes', async () => {
+    const { dependencies, request } = fixture();
+    await handleRequest(dependencies, request);
+    const displaced = { ...dependencies, loadCatalog: async (root: string) => ({
+      ...await dependencies.loadCatalog(root), repoRoot: '/different-project',
+    }) };
+    for (const path of ['/api/catalog', '/api/search', '/api/documents/nessa']) {
+      const reply = await handleRequest(displaced, { method: 'GET', url: `${path}?project=project-handle`, host: request.host });
+      expect(reply.status).toBe(409);
+      expect(value(reply)).toEqual({ error: 'project-unavailable' });
+    }
+  });
 });
 
 it('Node transport refuses an oversized stream with JSON 413 before catalog reads', async () => {

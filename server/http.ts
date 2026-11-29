@@ -10,6 +10,9 @@ import type { Projects } from './project-opening/projects.js';
 import type { RepositoryFiles } from './files.js';
 import { catalogResponse, documentResponse, MAX_QUERY_LENGTH, searchResponse } from './responses.js';
 import type { ModelCheckService } from './model-check/service.js';
+import type { DocsEvents } from './live-reader/events.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { agentCommandSchema, MAX_READER_POST_BYTES, readerPeerSchema, readerPostSchema } from '../shared/live-reader.js';
 
 export interface StaticAsset {
   readonly body: Uint8Array;
@@ -28,6 +31,8 @@ export interface HandlerDependencies {
   readonly allowedHosts: ReadonlySet<string>;
   /** Optional rule checker. Absent in tests that do not exercise it. */
   readonly modelChecks?: ModelCheckService;
+  readonly docsEvents?: DocsEvents;
+  readonly liveToken?: string;
 }
 
 export interface Reply {
@@ -127,12 +132,20 @@ export async function handleRequest(
   const selection = dependencies.projects.read(projectId);
   const projectRoute = path === '/api/catalog' || path === '/api/search' || path.startsWith('/api/documents/');
   if (projectRoute && selection.kind !== 'selected') return json(409, { error: selection.kind === 'welcome' ? 'no-project' : 'project-unavailable' });
-  const readCatalog = () => dependencies.loadCatalog(selection.kind === 'selected' ? selection.root : '');
-  if (path === '/api/catalog') return json(200, catalogResponse(await readCatalog()));
+  const readCatalog = async () => {
+    if (selection.kind !== 'selected') return null;
+    const catalog = await dependencies.loadCatalog(selection.root);
+    return catalog.repoRoot === null || catalog.repoRoot === selection.root ? catalog : null;
+  };
+  if (path === '/api/catalog') {
+    const catalog = await readCatalog();
+    return catalog ? json(200, catalogResponse(catalog)) : json(409, { error: 'project-unavailable' });
+  }
   if (path === '/api/search') {
     const query = url.searchParams.get('q') ?? '';
     if (query.length > MAX_QUERY_LENGTH) return json(400, { error: 'query-too-long', max: MAX_QUERY_LENGTH });
-    return json(200, searchResponse(await readCatalog(), query));
+    const catalog = await readCatalog();
+    return catalog ? json(200, searchResponse(catalog, query)) : json(409, { error: 'project-unavailable' });
   }
   if (path.startsWith('/api/documents/')) {
     let id: string;
@@ -142,7 +155,9 @@ export async function handleRequest(
       return json(404, { error: 'unknown-document', id: '', rejected: [] });
     }
     if (!isDocumentId(id)) return json(404, { error: 'unknown-document', id, rejected: [] });
-    const response = await documentResponse(await readCatalog(), id, dependencies.files);
+    const catalog = await readCatalog();
+    if (!catalog) return json(409, { error: 'project-unavailable' });
+    const response = await documentResponse(catalog, id, dependencies.files);
     return json('error' in response ? 404 : 200, response);
   }
   if (path.startsWith('/api/')) return json(404, { error: 'unknown-endpoint' });
@@ -175,6 +190,7 @@ export interface HttpRequest {
   readonly url: string;
   readonly host: string | undefined;
   readonly origin?: string;
+  readonly fetchSite?: string;
   readonly contentType?: string;
   readonly body?: string;
   readonly signal?: AbortSignal;
@@ -190,11 +206,22 @@ export function openingGuard(dependencies: Pick<HandlerDependencies, 'allowedHos
   return null;
 }
 
+export function browserStreamGuard(dependencies: Pick<HandlerDependencies, 'allowedHosts'>, request: HttpRequest): Reply | null {
+  const host = request.host?.toLowerCase();
+  if (!host || !dependencies.allowedHosts.has(host)) return text(421, 'Misdirected request');
+  if (request.fetchSite !== 'same-origin' || (request.origin !== undefined && request.origin !== `http://${host}`)) {
+    return json(403, { error: 'origin-refused' });
+  }
+  return null;
+}
+
 export function nodeHandler(dependencies: HandlerDependencies) {
+  const token = dependencies.liveToken === undefined ? null : digest(`Bearer ${dependencies.liveToken}`);
   return async (request: IncomingMessage, response: ServerResponse) => {
     const input: HttpRequest = {
       method: request.method ?? 'GET', url: request.url ?? '/', host: request.headers.host,
       origin: typeof request.headers.origin === 'string' ? request.headers.origin : undefined,
+      fetchSite: typeof request.headers['sec-fetch-site'] === 'string' ? request.headers['sec-fetch-site'] : undefined,
       contentType: request.headers['content-type'],
     };
     const controller = new AbortController();
@@ -202,12 +229,61 @@ export function nodeHandler(dependencies: HandlerDependencies) {
     request.once('aborted', disconnected); response.once('close', disconnected);
     let reply: Reply;
     try {
-      const path = new URL(input.url, 'http://localhost').pathname;
+      const url = new URL(input.url, 'http://localhost');
+      const path = url.pathname;
       const opening = input.method === 'POST' && (path === '/api/projects' || path === '/api/projects/pick-folder' || path === '/api/checker/install' || /\/api\/documents\/[^/]+\/model-check$/.test(path));
       const refused = opening ? openingGuard(dependencies, input) : null;
-      if (refused) reply = refused;
+      if (path === '/api/events' && input.method === 'GET' && dependencies.docsEvents) {
+        const refusal = browserStreamGuard(dependencies, input);
+        const project = url.searchParams.get('project');
+        const client = url.searchParams.get('client');
+        const selected = project === null ? null : dependencies.projects.read(project);
+        if (refusal) reply = refusal;
+        else if (project === null || selected?.kind !== 'selected') reply = json(409, { error: 'project-unavailable' });
+        else if (!readerPeerSchema.shape.client.safeParse(client).success || client === null) reply = json(400, { error: 'invalid-reader' });
+        else if (dependencies.docsEvents.open(selected.root, project, client, response)) {
+          request.off('aborted', disconnected); response.off('close', disconnected);
+          return;
+        }
+        else reply = json(503, { error: 'stream-unavailable' });
+      } else if (input.method === 'POST' && path === '/api/live/reader' && dependencies.docsEvents) {
+        const refusal = browserStreamGuard(dependencies, input) ?? openingGuard(dependencies, input);
+        if (refusal) reply = refusal;
+        else {
+          const body = await readBody(request, MAX_READER_POST_BYTES);
+          const post = body.kind === 'body' ? readerPostSchema.safeParse(parseJson(body.text)) : null;
+          if (post === null) reply = json(413, { error: 'body-too-large' });
+          else if (!post.success) reply = json(400, { error: 'invalid-request' });
+          else {
+            const result = controller.signal.aborted ? null : dependencies.docsEvents.readerPost(post.data);
+            reply = result ? json(200, result) : json(409, { error: 'stale-reader' });
+          }
+        }
+      } else if ((path === '/api/live/agent/events' || path === '/api/live/agent/command') && dependencies.docsEvents) {
+        const host = input.host?.toLowerCase();
+        const auth = request.headers.authorization;
+        if (!host || !dependencies.allowedHosts.has(host)) reply = text(421, 'Misdirected request');
+        else if (!token || !auth || input.origin !== undefined || input.fetchSite !== undefined || !timingSafeEqual(token, digest(auth))) {
+          reply = json(403, { error: 'pairing-refused' });
+        } else if (path === '/api/live/agent/events' && input.method === 'GET') {
+          if (dependencies.docsEvents.openAgent(response)) {
+            request.off('aborted', disconnected); response.off('close', disconnected);
+            return;
+          }
+          reply = json(409, { error: 'agent-unavailable' });
+        } else if (path === '/api/live/agent/command' && input.method === 'POST') {
+          if (input.contentType?.split(';')[0]?.trim().toLowerCase() !== 'application/json') reply = json(415, { error: 'json-required' });
+          else {
+            const body = await readBody(request, MAX_OPEN_BODY);
+            const command = body.kind === 'body' ? agentCommandSchema.safeParse(parseJson(body.text)) : null;
+            if (command === null) reply = json(413, { error: 'body-too-large' });
+            else if (!command.success) reply = json(400, { error: 'invalid-command' });
+            else reply = json(200, await dependencies.docsEvents.dispatch(command.data, controller.signal));
+          }
+        } else reply = text(405, 'Method not allowed');
+      } else if (refused) reply = refused;
       else if (opening) {
-        const body = await readOpeningBody(request);
+        const body = await readBody(request, MAX_OPEN_BODY);
         reply = body.kind === 'too-large' ? json(413, { error: 'body-too-large' }) : await handleRequest(dependencies, { ...input, body: body.text, signal: controller.signal });
       } else reply = await handleRequest(dependencies, input);
     } catch (error) {
@@ -221,14 +297,20 @@ export function nodeHandler(dependencies: HandlerDependencies) {
   };
 }
 
-function readOpeningBody(request: IncomingMessage): Promise<{ readonly kind: 'body'; readonly text: string } | { readonly kind: 'too-large' }> {
+const digest = (value: string) => createHash('sha256').update(value).digest();
+
+function parseJson(value: string): unknown {
+  try { return JSON.parse(value) as unknown; } catch { return undefined; }
+}
+
+function readBody(request: IncomingMessage, maxBytes: number): Promise<{ readonly kind: 'body'; readonly text: string } | { readonly kind: 'too-large' }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     const cleanup = () => { request.off('data', data); request.off('end', end); request.off('error', error); };
     const data = (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > MAX_OPEN_BODY) { cleanup(); request.resume(); resolve({ kind: 'too-large' }); }
+      if (bytes > maxBytes) { cleanup(); request.resume(); resolve({ kind: 'too-large' }); }
       else chunks.push(chunk);
     };
     const end = () => { cleanup(); resolve({ kind: 'body', text: Buffer.concat(chunks).toString('utf8') }); };

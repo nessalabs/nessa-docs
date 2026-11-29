@@ -6,6 +6,8 @@ import type { DocumentResponse, DocumentSummary } from '../shared/api';
 import type { Fetched, ProjectReads } from './project-opening/read-port';
 import { ProjectContext } from './project-opening/project-context';
 import { DocumentPage } from './document-page';
+import { createReaderView, ReaderViewProvider } from './live-reader/view';
+import { TargetLink } from './markdown';
 
 function summary(id: string, title: string): DocumentSummary {
   return {
@@ -93,15 +95,35 @@ describe('sidebar document navigation', () => {
     vi.unstubAllGlobals();
   });
 
-  async function show(id: string, source: ProjectReads, catalogVersion: string) {
+  async function show(id: string, source: ProjectReads, catalogVersion: string, generation = 0, onStale = () => undefined) {
     await act(async () => {
       root.render(
         <ProjectContext.Provider value={source}>
-          <DocumentPage id={id} catalogVersion={catalogVersion} onStaleCatalog={() => undefined} focusOnLoad={false} />
+          <DocumentPage id={id} catalogVersion={catalogVersion} refreshGeneration={generation} onStaleCatalog={onStale} focusOnLoad={false} />
         </ProjectContext.Provider>,
       );
     });
   }
+
+  it('closes the inspector before a registered Markdown anchor navigates', async () => {
+    const reader = createReaderView();
+    const registered = vi.spyOn(reader, 'registerElement');
+    const original = window.location.href;
+    const beforeNavigate = vi.fn(() => expect(window.location.href).toBe(original));
+    try {
+      await act(async () => {
+        root.render(<ReaderViewProvider value={reader}>
+          <TargetLink target={{ kind: 'anchor', fragment: 'next' }} readerLink readerBeforeNavigate={beforeNavigate}>
+            Next section
+          </TargetLink>
+        </ReaderViewProvider>);
+      });
+      const [element, action] = registered.mock.calls[0]!;
+      await act(async () => action.activate(element));
+      expect(beforeNavigate).toHaveBeenCalledOnce();
+      expect(window.location.hash).toBe('#next');
+    } finally { window.history.replaceState(null, '', original); }
+  });
 
   it('keeps the open page visible until the next page is ready', async () => {
     const alpha = page('alpha', 'Alpha', 'keep');
@@ -144,6 +166,22 @@ describe('sidebar document navigation', () => {
     await act(async () => { gates.get('beta')?.resolve({ kind: 'ok', value: page('beta', 'Beta', 'race') }); });
     expect(container.querySelector('#doc-title')?.textContent).toBe('Gamma');
     expect(container.querySelector('.document-layout')?.getAttribute('data-doc-id')).toBe('gamma');
+  });
+
+  it('keeps a coherent page while a mismatched answer triggers a same-version reread', async () => {
+    const answers = [
+      page('alpha', 'Coherent first', 'a'),
+      page('alpha', 'Mismatched', 'b'),
+      page('alpha', 'Coherent refreshed', 'a'),
+    ];
+    const source = reads(async () => ({ kind: 'ok', value: answers.shift()! }));
+    const stale = vi.fn();
+    await show('alpha', source, 'a', 0, stale);
+    await show('alpha', source, 'a', 1, stale);
+    expect(stale).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#doc-title')?.textContent).toBe('Coherent first');
+    await show('alpha', source, 'a', 2, stale);
+    expect(container.querySelector('#doc-title')?.textContent).toBe('Coherent refreshed');
   });
 
   it('shows a page again without a loading gap or another read', async () => {
