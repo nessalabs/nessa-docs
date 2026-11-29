@@ -34,3 +34,5 @@ flowchart LR
   the reader shows it.
 - [Live reader](live-reader.md): how a local tab sees edits and allows a paired
   MCP process to operate the reader.
+- [Read project docs through MCP](mcp-project.md): how to find and validate a
+  project's documentation without giving MCP write access.

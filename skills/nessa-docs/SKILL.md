@@ -228,8 +228,14 @@ restart. Read `read_docs` after reconnecting; a saved revision does not reset to
 zero. A save-unconfirmed error may have committed, so read/reconcile before
 retrying. Managed generation paths are standalone snapshots with bounded
 retention; read for the latest path before opening. Tools never choose arbitrary
-paths, write into a source project's docs/state or read source files. State which
+paths or write into a source project's docs/state. State which
 content is synthetic/proposed and which source you actually verified.
+
+If the local operator enabled read-only project mode, call `docs_location`
+instead. Use your own file permissions to edit the indicated `docs/state`.
+Call `validate_docs` after editing and fix its errors or refused work records.
+Use `read_docs` or `show_docs` to read the project again. `replace_docs` does
+not edit a project; do not work around a host's file permission checks.
 
 Call `read_config` before writing pages. It returns the project config, the
 cards and state roles a page may use, and the reference patterns. Include

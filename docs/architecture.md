@@ -102,7 +102,11 @@ adapter and a stdio MCP server. Its optional `durable-store.ts` adapter stores
 only generated Markdown in an explicitly selected private directory, with one
 manifest and a drained exclusive writer lock. Memory mode remains the default. `src/mcp` uses the existing Markdown/diagram
 renderer with host-owned navigation and the standard MCP Apps bridge. The
-standalone filesystem/HTTP composition is independent. `shared/mcp-payload.ts`
+standalone filesystem/HTTP composition is independent. In read-only project
+mode, `server/mcp/project-files.ts` pins the startup folder and lets the
+catalog see only its documentation through virtual, repository-relative paths.
+`server/mcp/project-docs.ts` loads that catalog anew for each request, returns
+its Health issues, and never mutates the project. `shared/mcp-payload.ts`
 validates the structured payload at both sides of the protocol boundary.
 
 See [MCP Apps](mcp-app.md) for the tools, revision transitions, sandbox contract,
