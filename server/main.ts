@@ -17,6 +17,8 @@ import { nodeRepositoryFiles } from './files.js';
 import { nodeHandler, type StaticAsset } from './http.js';
 import { createCheckerCache } from './model-check/cache.js';
 import { createModelCheckService } from './model-check/service.js';
+import { createDocsEvents } from './live-reader/events.js';
+import { createDocsWatcher } from './live-reader/watch.js';
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -60,6 +62,11 @@ if (outcome.kind === 'invalid') {
   process.exit(2);
 }
 const { project, port } = outcome.config;
+const liveToken = process.env.NESSA_DOCS_LIVE_TOKEN;
+if (liveToken !== undefined && (liveToken.length !== 64 || /[^0-9a-f]/.test(liveToken))) {
+  console.error('NESSA_DOCS_LIVE_TOKEN must be 64 lowercase hexadecimal characters.');
+  process.exit(2);
+}
 const files = nodeRepositoryFiles();
 const history = cachedHistory();
 const readCatalog = (root: string) => loadCatalog(files, root, DEFAULT_LIMITS, readWithMermaid, { history });
@@ -77,6 +84,8 @@ const modelChecks = createModelCheckService({
 });
 const shutdown = new AbortController();
 const folderPicker = createFolderPicker(process.platform === 'darwin' ? macFolderDialog(nodeMacDialogProcesses()) : null, shutdown.signal);
+const docsWatcher = createDocsWatcher();
+const docsEvents = createDocsEvents(docsWatcher);
 const server = createServer(
   nodeHandler({
     loadCatalog: readCatalog,
@@ -87,6 +96,8 @@ const server = createServer(
     assets: readClientAssets(clientDirectory),
     allowedHosts: new Set([`127.0.0.1:${port}`, `localhost:${port}`]),
     modelChecks,
+    docsEvents,
+    liveToken,
   }),
 );
 server.listen(port, HOST, () => {
@@ -98,6 +109,8 @@ let closing = false;
 const stop = () => {
   if (closing) return;
   closing = true; shutdown.abort();
+  docsEvents.close();
+  docsWatcher.close();
   server.close(() => process.exit(0));
 };
 process.once('SIGTERM', stop); process.once('SIGINT', stop);

@@ -7,6 +7,7 @@ import type { Token, Tokens } from 'marked';
 import type { LinkTarget, ReferenceRuleView, ResolvedReference } from '../shared/api';
 import { AppLink, documentPath, navigate } from './router';
 import { useReaderHost } from './host';
+import { useReaderElement } from './live-reader/view';
 import { decodeEntities, diagramCard, headingSlugs, isMermaid, markdownDiagrams, plainText } from '../shared/markdown';
 import { compileRules, type CompiledRule, referenceKey, splitReferences } from '../shared/references';
 
@@ -40,6 +41,8 @@ interface Context {
   diagramIndex: number;
   readonly rules: readonly CompiledRule[];
   readonly references: PageReferences | null;
+  readonly readerLinks: boolean;
+  readonly readerBeforeNavigate: (() => void) | undefined;
   /** Inside a link's text: no pills (a link is already a link). */
   readonly inLink: boolean;
 }
@@ -93,11 +96,14 @@ export function MarkdownBody(props: {
   diagram: DiagramRenderer;
   references?: PageReferences | null;
   className?: string;
+  readerLinks?: boolean;
+  readerBeforeNavigate?: (() => void) | undefined;
 }) {
   const references = props.references ?? null;
   const context: Context = {
     links: props.links, slugs: props.slugs, diagram: props.diagram, diagramIndex: 0,
     rules: rulesFor(references?.rules), references, inLink: false,
+    readerLinks: props.readerLinks ?? false, readerBeforeNavigate: props.readerBeforeNavigate,
   };
   return <div className={props.className ?? 'prose'}>{blocks(props.tokens, context)}</div>;
 }
@@ -233,7 +239,7 @@ function inlineToken(token: Token, context: Context): ReactNode {
     case 'link': {
       const link = token as Tokens.Link;
       return (
-        <ResolvedLink href={link.href} links={context.links}>
+        <ResolvedLink href={link.href} links={context.links} readerLink={context.readerLinks} readerBeforeNavigate={context.readerBeforeNavigate}>
           {inline(link.tokens, context.inLink ? context : { ...context, inLink: true })}
         </ResolvedLink>
       );
@@ -290,6 +296,14 @@ function PeekPill({
 }) {
   const id = useId();
   const preview = reference.preview!;
+  const source = reference.target.kind === 'repo-file' && reference.target.exists && reference.target.path === preview.file
+    ? preview.file : undefined;
+  const button = useReaderElement<HTMLButtonElement>({
+    kind: source ? 'source' : 'button', label,
+    activate: (element) => { if (element instanceof HTMLElement) onPeek(reference, element); },
+    sourcePath: source,
+    target: JSON.stringify([reference.rule, reference.target, preview.file]),
+  });
   const glossary = rule === 'glossary';
   // Escape hides the card until the pointer or focus comes back. The card starts under the pill and
   // moves left as far as it must to stay 16 px inside the window.
@@ -308,6 +322,7 @@ function PeekPill({
       onPointerEnter={(event) => place(event.currentTarget)}
     >
       <button
+        ref={button}
         type="button"
         className="ref-pill"
         data-ref-rule={rule}
@@ -364,7 +379,7 @@ export function ReferencePill({
   }
   if (target.kind === 'document') {
     return (
-      <AppLink to={documentPath(target.id, target.fragment)} className="ref-pill" data-ref-rule={rule} data-ref-state="link">
+      <AppLink to={documentPath(target.id, target.fragment)} className="ref-pill" data-ref-rule={rule} data-ref-state="link" readerLabel={label}>
         {label}
       </AppLink>
     );
@@ -390,36 +405,47 @@ export function ResolvedLink({
   links,
   image,
   children,
+  readerLink,
+  readerBeforeNavigate,
 }: {
   href: string;
   links: Readonly<Record<string, LinkTarget>>;
   image?: boolean;
   children: ReactNode;
+  readerLink?: boolean | undefined;
+  readerBeforeNavigate?: (() => void) | undefined;
 }) {
   const target: LinkTarget = Object.hasOwn(links, href)
     ? (links[href] as LinkTarget)
     : { kind: 'unresolved', reason: 'the server did not resolve this link' };
-  return <TargetLink target={target} image={image}>{children}</TargetLink>;
+  return <TargetLink target={target} image={image} readerLink={readerLink} readerBeforeNavigate={readerBeforeNavigate}>{children}</TargetLink>;
 }
 
-export function TargetLink({ target, image, children }: { target: LinkTarget; image?: boolean; children: ReactNode }) {
+function MarkdownAnchor({ fragment, children, readerLink }: {
+  fragment: string; children: ReactNode; readerLink: boolean;
+}) {
+  const href = `#${encodeURIComponent(fragment)}`;
+  const follow = () => navigate(href);
+  const anchor = useReaderElement<HTMLAnchorElement>(readerLink
+    ? { kind: 'link', label: '', target: href, activate: follow } : null);
+  return <a ref={anchor} href={href} onClick={(event) => { event.preventDefault(); follow(); }}>{children}</a>;
+}
+
+export function TargetLink({ target, image, children, readerLink, readerBeforeNavigate }: {
+  target: LinkTarget;
+  image?: boolean;
+  children: ReactNode;
+  readerLink?: boolean | undefined;
+  readerBeforeNavigate?: (() => void) | undefined;
+}) {
   const host = useReaderHost();
   const label = image ? <span className="evidence-image">Image: {children}</span> : children;
   switch (target.kind) {
     case 'document':
-      return <AppLink to={documentPath(target.id, target.fragment)} className="doc-link">{label}</AppLink>;
+      return <AppLink to={documentPath(target.id, target.fragment)} className="doc-link"
+        readerLabel={readerLink ? true : undefined} readerBeforeNavigate={readerBeforeNavigate}>{label}</AppLink>;
     case 'anchor':
-      return (
-        <a
-          href={`#${encodeURIComponent(target.fragment)}`}
-          onClick={(event) => {
-            event.preventDefault();
-            navigate(`#${encodeURIComponent(target.fragment)}`);
-          }}
-        >
-          {label}
-        </a>
-      );
+      return <MarkdownAnchor fragment={target.fragment} readerLink={readerLink ?? false}>{label}</MarkdownAnchor>;
     case 'external':
       return (
         <a href={target.url} target="_blank" rel="noopener noreferrer" className="external-link">

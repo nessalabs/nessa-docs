@@ -1,6 +1,7 @@
 import type { CatalogResponse, DocumentResponse, SearchResponse, UnknownDocumentResponse } from '../../shared/api';
 import type { CheckerStatus, ModelCheckRunView } from '../../shared/model-check';
 import type { ProjectOutcome, FolderPickOutcome, FolderPickerStatus } from '../../shared/projects';
+import type { ConnectReader } from '../live-reader/connection';
 
 export type Fetched<T> =
   | { readonly kind: 'ok'; readonly value: T }
@@ -8,6 +9,7 @@ export type Fetched<T> =
   | { readonly kind: 'failed'; readonly message: string };
 
 export interface ProjectReads {
+  connectLiveReader?: ConnectReader;
   catalog(signal?: AbortSignal): Promise<Fetched<CatalogResponse>>;
   document(id: string, signal?: AbortSignal): Promise<Fetched<DocumentResponse>>;
   search(query: string, signal?: AbortSignal): Promise<Fetched<SearchResponse>>;

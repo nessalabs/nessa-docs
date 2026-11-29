@@ -13,6 +13,10 @@ verification/results and the extraction report record completed runs and skips. 
 | Sequence participants and state nodes are drilldown targets too | journeys | pathname after click |
 | Keyboard: focus a diagram node, Enter navigates; focus lands on the new title | journeys | active element |
 | Sidebar tree navigates root → service → feature → flow; collapse/expand works; current item marked | journeys, real-data | aria-expanded, aria-current |
+| Atomic documentation edits update the catalog and current page without resetting view, scroll or a surviving selection; same-version link changes also re-read the page | live-refresh | text, CSS state, unchanged route and scroll |
+| Interrupted streams, including a temporary 503, catch up after reconnect; foreign origin is refused; active listeners do not keep the server alive at shutdown | live-refresh | committed DOM, HTTP status, process exit |
+| From real stdio MCP through the local broker and browser, the selected reader permits only its live pages, headings and actions; stale IDs, ambiguous tabs, untrusted origins and arbitrary source or project access are refused | `npm run verify:live-reader` | acknowledged state and actual browser DOM, refused reasons |
+| Hand input during an in-flight command revokes the grant, updates the paired process with the committed manual destination, and never accepts the late reply as current | `npm run verify:live-reader` | visible control notice, MCP notification, refused request, final route |
 | Back/forward and breadcrumbs restore the right document | journeys, real-data | pathname, title |
 | Search finds loaded documents; empty result is explicit | journeys, real-data | result IDs |
 | Unknown document ID, traversal-shaped ID, unknown path → explicit 404, no document shown | journeys, real-data | `.document-layout` count = 0 |

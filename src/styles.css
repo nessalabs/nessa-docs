@@ -320,6 +320,35 @@ figure {
   height: var(--titlebar-h);
   padding: 0 8px;
 }
+
+.reader-control,
+.reader-refresh-status {
+  position: fixed;
+  z-index: 50;
+  inset-inline-end: 1rem;
+  inset-block-end: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: calc(100vw - 2rem);
+  padding: 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.reader-refresh-status {
+  inset-inline: 1rem auto;
+  margin: 0;
+  padding: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.reader-control [role="status"] {
+  padding-inline-start: 0.375rem;
+  font-size: 0.8125rem;
+}
 .brand {
   display: flex;
   align-items: baseline;

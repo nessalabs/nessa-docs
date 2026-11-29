@@ -10,6 +10,7 @@ import { type Appearance, useAppearance } from './appearance';
 import { checkBuild, isUnloading, reloadOnceFor } from './build';
 import { useEscapeLayer } from './layers';
 import { attachCanvasGestures, type CanvasHost, MAX_SCALE, MIN_SCALE, zoomAround } from './canvas-gestures';
+import { useReaderElement, useReaderRegistry } from './live-reader/view';
 import { AppLink, documentPath, navigate } from './router';
 import { IconButton, QuietButton, WORK_TEXT } from './ui';
 import type { WorkMark } from './work-view';
@@ -451,6 +452,8 @@ export function Diagram({
   /** Tasks anchored to this chart's elements, with the state their records lead to. */
   workMarks?: readonly WorkMark[];
 }) {
+  const reader = useReaderRegistry();
+  const chartTarget = useMemo(() => JSON.stringify([index, source]), [index, source]);
   const navigateDocument = useRef(onNavigateDocument);
   navigateDocument.current = onNavigateDocument;
   const previewDocument = useRef(onPreviewDocument);
@@ -531,8 +534,12 @@ export function Diagram({
     svg.style.maxWidth = 'none';
     const nodes = nodeElements(svg, state.renderId);
     const cleanups: (() => void)[] = [];
+    const readerActions = new Map<Element, { kind: 'node' | 'edge'; actions: (() => void)[] }>();
     // Click (a press that did not pan: the stage takes a pan's click), Enter or Space.
-    const activate = (element: Element, action: () => void) => {
+    const activate = (element: Element, action: () => void, kind: 'node' | 'edge' = 'node') => {
+      const registered = readerActions.get(element);
+      if (registered) registered.actions.push(action);
+      else if (reader) readerActions.set(element, { kind, actions: [action] });
       const onClick = (event: Event) => {
         event.preventDefault();
         action();
@@ -628,7 +635,7 @@ export function Diagram({
       edgeLabel.setAttribute('aria-label', `Details: ${ELEMENT_NAMES[entry.detail.family].edge.toLowerCase()} ${edge.from} to ${edge.to}, ${edge.label}`);
       edgeLabel.setAttribute('data-detail-key', String(entry.key));
       addEdgeMark(edgeLabel, label);
-      activate(edgeLabel, open);
+      activate(edgeLabel, open, 'edge');
       // The line itself is a wider, invisible click target.
       path.classList.add('diagram-edge-path');
       path.setAttribute('data-detail-key', String(entry.key));
@@ -656,6 +663,14 @@ export function Diagram({
         hit.removeEventListener('pointerleave', leave);
       });
     }
+    for (const [element, { kind, actions }] of readerActions) {
+      const label = element.getAttribute('aria-label') ?? element.textContent?.trim();
+      if (reader && label) cleanups.push(reader.registerElement(element, {
+        kind, label, activate: () => actions.forEach((action) => action()),
+        target: JSON.stringify([index, element.getAttribute('data-detail-key'), element.getAttribute('data-target-id'),
+          element.getAttribute('data-rule-broken'), element.getAttribute('role')]),
+      }));
+    }
     // An image's children are presentational, which would hide the controls
     // from assistive technology; a diagram with any is a labelled group.
     if (linkedCount + explainedCount + brokenCount > 0) {
@@ -673,7 +688,7 @@ export function Diagram({
       cleanups.forEach((cleanup) => cleanup());
       container.replaceChildren();
     };
-  }, [state, links, details, ruleMarks]);
+  }, [state, links, details, ruleMarks, reader, index]);
 
   // A task's state outlines the box or arrow it is anchored to. Only attributes
   // change here, so a new age (the quiet mark) never re-binds the SVG.
@@ -873,39 +888,59 @@ export function Diagram({
   }, [state.kind, expanded, canvasHost]);
 
   /** − / +: zoom around the stage's centre (row 15). */
-  const step = (factor: number) => {
+  const zoomTo = (level: number) => {
     const element = stage.current;
     if (!element) return;
     const box = element.getBoundingClientRect();
-    zoomAround(canvasHost(element), Math.min(MAX_SCALE, Math.max(MIN_SCALE, scaleRef.current * factor)), {
+    zoomAround(canvasHost(element), Math.min(MAX_SCALE, Math.max(MIN_SCALE, level)), {
       x: box.left + box.width / 2,
       y: box.top + box.height / 2,
     });
   };
+  const step = (factor: number) => zoomTo(scaleRef.current * factor);
+  const fit = () => setZoom({ mode: 'fit' });
+  const zoomOutControl = useReaderElement<HTMLButtonElement>({ kind: 'button', label: 'Zoom out', target: chartTarget, activate: () => step(1 / 1.25) });
+  const zoomInControl = useReaderElement<HTMLButtonElement>({ kind: 'button', label: 'Zoom in', target: chartTarget, activate: () => step(1.25) });
+  const closeControl = useReaderElement<HTMLButtonElement>({ kind: 'button', label: 'Close expanded diagram', target: chartTarget, activate: () => setExpanded(false) });
+  const expandControl = useReaderElement<HTMLButtonElement>({ kind: 'button', label: 'Expand diagram', target: chartTarget, activate: () => setExpanded(true) });
+  useLayoutEffect(() => {
+    const element = figure.current;
+    const scroll = stage.current;
+    if (!reader || !element || !scroll || state.kind !== 'rendered') return;
+    const unregisterChart = reader.registerChart({
+      element, target: chartTarget,
+      measure: () => ({ level: scaleRef.current, x: scroll.scrollLeft, y: scroll.scrollTop }),
+      zoom: (level) => level === undefined ? fit() : zoomTo(level),
+      pan: (dx, dy) => { scroll.scrollLeft += dx; scroll.scrollTop += dy; },
+    });
+    const fitButton = element.querySelector('button[data-action="fit"]');
+    const unregisterFit = fitButton && reader.registerElement(fitButton, { kind: 'button', label: 'Show the whole diagram', target: chartTarget, activate: fit });
+    return () => { unregisterChart(); unregisterFit && unregisterFit(); };
+  });
   const fitsWhole = scale <= fitScale + 0.001;
 
   const controls = (
     <div className="diagram-actions" role="group" aria-label="Diagram view">
       {state.kind === 'rendered' ? (
         <>
-          <QuietButton onClick={() => setZoom({ mode: 'fit' })} aria-pressed={fitsWhole} title="Show the whole diagram" data-action="fit">
+          <QuietButton onClick={fit} aria-pressed={fitsWhole} title="Show the whole diagram" data-action="fit">
             Fit
           </QuietButton>
-          <IconButton label="Zoom out" onClick={() => step(1 / 1.25)} data-action="zoom-out">
+          <IconButton ref={zoomOutControl} label="Zoom out" onClick={() => step(1 / 1.25)} data-action="zoom-out">
             <Minus />
           </IconButton>
           <span className="diagram-scale" aria-live="polite" data-testid="diagram-scale">
             {Math.round(scale * 100)}%
           </span>
-          <IconButton label="Zoom in" onClick={() => step(1.25)} data-action="zoom-in">
+          <IconButton ref={zoomInControl} label="Zoom in" onClick={() => step(1.25)} data-action="zoom-in">
             <Plus />
           </IconButton>
           {expanded ? (
-            <IconButton label="Close expanded diagram" onClick={() => setExpanded(false)} data-action="collapse">
+            <IconButton ref={closeControl} label="Close expanded diagram" onClick={() => setExpanded(false)} data-action="collapse">
               <Minimize2 />
             </IconButton>
           ) : (
-            <IconButton ref={expandButton} label="Expand diagram" onClick={() => setExpanded(true)} data-action="expand">
+            <IconButton ref={(element) => { expandButton.current = element; expandControl.current = element; }} label="Expand diagram" onClick={() => setExpanded(true)} data-action="expand">
               <Maximize2 />
             </IconButton>
           )}

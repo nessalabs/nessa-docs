@@ -93,11 +93,11 @@ describe('sidebar document navigation', () => {
     vi.unstubAllGlobals();
   });
 
-  async function show(id: string, source: ProjectReads, catalogVersion: string) {
+  async function show(id: string, source: ProjectReads, catalogVersion: string, generation = 0, onStale = () => undefined) {
     await act(async () => {
       root.render(
         <ProjectContext.Provider value={source}>
-          <DocumentPage id={id} catalogVersion={catalogVersion} onStaleCatalog={() => undefined} focusOnLoad={false} />
+          <DocumentPage id={id} catalogVersion={catalogVersion} refreshGeneration={generation} onStaleCatalog={onStale} focusOnLoad={false} />
         </ProjectContext.Provider>,
       );
     });
@@ -144,6 +144,22 @@ describe('sidebar document navigation', () => {
     await act(async () => { gates.get('beta')?.resolve({ kind: 'ok', value: page('beta', 'Beta', 'race') }); });
     expect(container.querySelector('#doc-title')?.textContent).toBe('Gamma');
     expect(container.querySelector('.document-layout')?.getAttribute('data-doc-id')).toBe('gamma');
+  });
+
+  it('keeps a coherent page while a mismatched answer triggers a same-version reread', async () => {
+    const answers = [
+      page('alpha', 'Coherent first', 'a'),
+      page('alpha', 'Mismatched', 'b'),
+      page('alpha', 'Coherent refreshed', 'a'),
+    ];
+    const source = reads(async () => ({ kind: 'ok', value: answers.shift()! }));
+    const stale = vi.fn();
+    await show('alpha', source, 'a', 0, stale);
+    await show('alpha', source, 'a', 1, stale);
+    expect(stale).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#doc-title')?.textContent).toBe('Coherent first');
+    await show('alpha', source, 'a', 2, stale);
+    expect(container.querySelector('#doc-title')?.textContent).toBe('Coherent refreshed');
   });
 
   it('shows a page again without a loading gap or another read', async () => {

@@ -95,6 +95,7 @@ export async function documentResponse(
     return {
       error: 'unknown-document',
       id,
+      version: catalog.version,
       rejected: catalog.issues.filter((issue) => issue.documentId === id && issue.severity === 'error'),
     };
   }

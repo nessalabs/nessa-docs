@@ -4,13 +4,13 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function startVerificationServer(project = null) {
+export async function startVerificationServer(project = null, env = {}) {
   const reserve = createServer();
   await new Promise((resolve) => reserve.listen(0, '127.0.0.1', resolve));
   const port = reserve.address().port;
   await new Promise((resolve) => reserve.close(resolve));
   const entry = fileURLToPath(new URL('../dist/server/server/main.js', import.meta.url));
-  const child = spawn(process.execPath, [entry], { env: { ...process.env, PORT: String(port), NESSA_DOCS_PROJECT: project ?? '' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(process.execPath, [entry], { env: { ...process.env, ...env, PORT: String(port), NESSA_DOCS_PROJECT: project ?? '' }, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
   child.stderr.on('data', (chunk) => { log += String(chunk); });
   const url = `http://127.0.0.1:${port}`;

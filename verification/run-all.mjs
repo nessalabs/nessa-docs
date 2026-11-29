@@ -30,6 +30,7 @@ import { runResponsive } from './responsive.mjs';
 import { runSettings } from './settings.mjs';
 import { runSidebarResize } from './sidebar-resize.mjs';
 import { runStaleBuild } from './stale-build.mjs';
+import { runLiveRefresh } from './live-refresh.mjs';
 import { join } from 'node:path';
 import { HERE } from './lib.mjs';
 
@@ -46,6 +47,12 @@ const welcome = await server(process.env.WELCOME_URL, null);
 const real = process.env.REAL_URL || null;
 const staleA = process.env.STALE_BUILD_A || null;
 for (const engine of ['chromium', 'webkit']) {
+  try {
+    const facts = await runLiveRefresh(engine);
+    summary.push({ engine, script: 'live-refresh', scope: 'fixture', ok: true, facts });
+  } catch (error) {
+    summary.push({ engine, script: 'live-refresh', scope: 'fixture', ok: false, error: String(error) });
+  }
   const revision = await runSourceRevision(engine);
   summary.push({ engine, script: revision.script, scope: 'fixture', ok: revision.ok, passed: revision.passed, total: revision.total });
   const work = await runWork(engine);
