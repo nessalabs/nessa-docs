@@ -140,14 +140,15 @@ function visibleText(root: HTMLElement, limit: number): string {
   const pieces: string[] = [];
   let length = 0;
   let layoutReads = 0;
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const range = root.ownerDocument.createRange();
-  for (let node = walker.nextNode(); node && length < limit && layoutReads < NARRATION_LAYOUT_BUDGET; node = walker.nextNode()) {
+  const excluded = '.reference-peek, .ref-card, .visually-hidden, [aria-hidden="true"], pre.diagram-source, .evidence-path';
+  const exhausted = () => length >= limit || layoutReads >= NARRATION_LAYOUT_BUDGET;
+  const readText = (node: Text) => {
     const element = node.parentElement;
-    const text = node.textContent;
-    if (!text?.trim() || !element || element.closest('.reference-peek, .ref-card, .visually-hidden, [aria-hidden="true"], pre.diagram-source, .evidence-path')) continue;
+    const text = node.data;
+    if (!text.trim() || !element || element.closest(excluded)) return;
     layoutReads += 1;
-    if (!readableElement(element)) continue;
+    if (!readableElement(element)) return;
     let top = 0, left = 0, right = window.innerWidth, bottom = window.innerHeight;
     for (let parent: Element | null = element; parent; parent = parent.parentElement) {
       const style = getComputedStyle(parent);
@@ -189,7 +190,29 @@ function visibleText(root: HTMLElement, limit: number): string {
       }
     };
     read(0, text.length, true);
-  }
+  };
+  const visit = (children: NodeListOf<ChildNode>, start: number, end: number): void => {
+    if (start >= end || exhausted()) return;
+    const first = children[start]!;
+    if (end - start === 1 && first.nodeType === Node.TEXT_NODE) {
+      readText(first as Text);
+      return;
+    }
+    if (end - start === 1 && (first.nodeType !== Node.ELEMENT_NODE || (first as Element).matches(excluded))) return;
+    range.setStartBefore(first);
+    range.setEndAfter(children[end - 1]!);
+    layoutReads += 1;
+    const bounds = range.getBoundingClientRect();
+    if (bounds.right <= 0 || bounds.left >= window.innerWidth || bounds.bottom <= 0 || bounds.top >= window.innerHeight) return;
+    if (end - start === 1) {
+      visit(first.childNodes, 0, first.childNodes.length);
+      return;
+    }
+    const middle = start + Math.floor((end - start) / 2);
+    visit(children, start, middle);
+    visit(children, middle, end);
+  };
+  visit(root.childNodes, 0, root.childNodes.length);
   return pieces.join(' ').slice(0, limit);
 }
 

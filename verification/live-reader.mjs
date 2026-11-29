@@ -10,10 +10,12 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { loadPlaywright, SCREENSHOTS, waitForDiagrams } from './lib.mjs';
 import { startVerificationServer } from './server.mjs';
+import { sampleFiles } from './mcp-protocol.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const fixture = fileURLToPath(new URL('../fixtures/details-repo/', import.meta.url));
 const engines = process.argv.slice(2);
+const projectMode = process.env.NESSA_VERIFY_MCP_PROJECT === '1';
 for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
   const token = randomBytes(32).toString('hex');
   const project = await mkdtemp(join(tmpdir(), 'nessa-live-reader-'));
@@ -24,6 +26,10 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     "    open: [{ file: 'docs/decisions.md', heading: 'ADR-{n} *' }]", 'notes: [docs/decisions.md]', '',
   ].join('\n'));
   await appendFile(join(project, 'docs/state/gate/README.md'), '\nThe note is ADR-1.\n');
+  await appendFile(join(project, 'docs/state/gate/README.md'), '\n'
+    + Array.from({ length: 240 }, (_, index) => `Earlier paragraph ${index}.\n\n`).join('')
+    + '## Narration at depth\n\nOnly the visible meadow belongs in this result.\n');
+
   const running = await startVerificationServer(project, { NESSA_DOCS_LIVE_TOKEN: token });
   const client = new Client({ name: 'nessa-live-reader-verifier', version: '1.0.0' }, { supportedProtocolVersions: ['2025-11-25'] });
   const notifications = [];
@@ -32,7 +38,8 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
   try {
     await client.connect(new StdioClientTransport({
       command: process.execPath, args: ['dist/server/server/mcp/main.js'], cwd: repo, stderr: 'pipe',
-      env: { NESSA_DOCS_LIVE_TOKEN: token, NESSA_DOCS_LIVE_PORT: new URL(running.url).port },
+      env: { NESSA_DOCS_LIVE_TOKEN: token, NESSA_DOCS_LIVE_PORT: new URL(running.url).port,
+        ...(projectMode ? { NESSA_DOCS_MCP_PROJECT: project } : {}) },
     }));
     const call = (name, args = {}) => client.callTool({ name, arguments: args });
     const accepted = async (name, args) => {
@@ -48,6 +55,14 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     };
     const tools = (await client.listTools()).tools.map((tool) => tool.name);
     for (const tool of ['get_state', 'list_pages', 'click_element', 'open_source', 'show_docs']) assert.ok(tools.includes(tool), tool);
+
+    assert.equal(tools.includes('docs_location'), projectMode);
+    if (projectMode) {
+      assert.equal((await call('validate_docs')).isError, undefined);
+      const replacement = await call('replace_docs', { expectedRevision: 0, files: await sampleFiles() });
+      assert.equal(replacement.isError, true);
+      assert.match(replacement.content[0].text, /docs_location.*validate_docs/);
+    }
 
     const deniedAgent = await fetch(`${running.url}/api/live/agent/events`, { headers: { Authorization: 'Bearer invalid' } });
     assert.equal(deniedAgent.status, 403);
@@ -92,6 +107,11 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     assert.ok(sections.some((section) => section.anchor === 'call-admission'));
     assert.equal((await accepted('scroll_to_section', { anchor: 'call-admission' })).state.section.anchor, 'call-admission');
     assert.ok((await accepted('read_visible_text', { max_chars: 200 })).data.text.length <= 200);
+    await accepted('scroll_to_section', { anchor: 'narration-at-depth' });
+    const narration = (await accepted('read_visible_text', { max_chars: 600 })).data.text;
+    assert.match(narration, /Only the visible meadow/);
+    assert.doesNotMatch(narration, /Earlier paragraph 0\./);
+
     assert.equal((await accepted('scroll', { direction: 'top' })).state.scroll.top, 0);
     assert.equal((await accepted('type_text', { field: 'search', text: 'admission', submit: true })).data.value, 'admission');
     assert.equal(await page.locator('#doc-search').inputValue(), 'admission');
@@ -204,7 +224,7 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     running.stop();
     assert.deepEqual(await stopped, [0, null], 'live native and browser streams must not block shutdown');
     await refused('get_state', {}, ['unavailable', 'disconnected', 'stale-target']);
-    console.log(JSON.stringify({ engine, available: true, authoritativeState: true, allowlistedOnly: true,
+    console.log(JSON.stringify({ engine, projectMode, available: true, authoritativeState: true, allowlistedOnly: true,
       ambiguousRefused: true, manualStateChanged: true, staleReplyRefused: true, pendingDisconnectRefused: true, shutdownDrained: true }));
   } finally {
     await client.close();
