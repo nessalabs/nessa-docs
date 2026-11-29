@@ -3,7 +3,8 @@ id: mcp-project
 title: Read project docs through MCP
 kind: statechart
 status: implemented
-summary: A local operator can point MCP at one project's documentation without giving it a way to edit the project.
+summary: A local operator can point MCP at one project's documentation without
+  giving it a way to edit the project.
 parent: nessa-docs
 diagramLinks: {}
 sources:
@@ -12,6 +13,7 @@ sources:
   - server/mcp/project-docs.ts
   - server/mcp/project-files.ts
   - server/catalog.ts
+sourceRevision: "58f3c389788a2cbfa93b437fea36239a5aabb7bf"
 model:
   spec: tla/mcp-project/ProjectDocs.tla
   config: tla/mcp-project/ProjectDocs.cfg
@@ -21,9 +23,26 @@ model:
     Location: Report the fixed location only in project mode.
     Observe: Read the currently available documentation under the fixed boundary.
     Respond: Return the observed docs or Health result, or report that the read failed.
-    OtherTools: Refuse replacement and keep the writable checker off the project tool surface.
+    OtherTools: Refuse replacement and keep the writable checker off the project
+      tool surface.
+modelCheck:
+  sourceRevision: "58f3c389788a2cbfa93b437fea36239a5aabb7bf"
+  checker: tlc-1.7.4
+  date: 2026-11-29T22:26:03.788Z
+  config: tla/mcp-project/ProjectDocs.cfg
+  modelDigest: 472aa90a1b84ba6c2b3cdc8b3826281651f54f3e34ce7ebf0456d9d3bc7b0735
+  states: 551
+  held:
+    - OptInOnly
+    - Contained
+    - InvalidIsNotValid
+    - CleanReturnsContent
+    - UnavailableFailsClosed
+    - FreshAtRead
+    - NoProjectWrites
+  broke: []
+  unchecked: []
 ---
-
 # Read project docs through MCP
 
 A local agent can ask MCP where the documentation lives, edit it with its own
