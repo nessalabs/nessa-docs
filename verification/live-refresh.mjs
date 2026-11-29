@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_LIMITS } from '../dist/server/server/catalog.js';
 import { loadPlaywright, SCREENSHOTS } from './lib.mjs';
 import { startVerificationServer } from './server.mjs';
 
@@ -13,8 +15,11 @@ async function interruptible(upstream) {
   const streams = new Set();
   let blocked = false;
   let refuse = false;
-  const proxy = createServer((incoming, outgoing) => {
+  const firstEvents = Promise.withResolvers();
+  const proxy = createServer(async (incoming, outgoing) => {
     const event = new URL(incoming.url, upstream).pathname === '/api/events';
+    if (event) await firstEvents.promise;
+    if (outgoing.destroyed) return;
     if (event && blocked) { outgoing.destroy(); return; }
     if (event && refuse) { refuse = false; outgoing.writeHead(503); outgoing.end(); return; }
     const headers = { ...incoming.headers, host: target.host };
@@ -32,15 +37,64 @@ async function interruptible(upstream) {
   await once(proxy, 'listening');
   return {
     url: `http://127.0.0.1:${proxy.address().port}`,
+    releaseEvents: firstEvents.resolve,
     disconnect() { blocked = true; for (const stream of streams) stream.destroy(); },
     reconnect() { blocked = false; refuse = true; },
-    close() { proxy.close(); proxy.closeAllConnections(); },
+    close() { firstEvents.resolve(); proxy.close(); proxy.closeAllConnections(); },
   };
+}
+
+async function verifyNarrowTakeover(browser, engine, running, project, token) {
+  const state = join(project, 'docs/state');
+  await writeFile(join(state, 'takeover.md'), [
+    '---', 'id: takeover', 'title: Reader takeover', 'kind: service', 'status: fixture',
+    'summary: A narrow reader verification page.', 'parent: nessa', 'sources: []', 'diagramLinks: {}',
+    '---', '', '# Reader takeover', '',
+  ].join('\n'));
+  const agent = new AbortController();
+  const viewport = { width: 320, height: 640 };
+  const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
+  try {
+    const response = await fetch(`${running.url}/api/live/agent/events`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: agent.signal,
+    });
+    assert.equal(response.status, 200);
+    await page.goto(`${running.url}/docs/takeover`);
+    const allow = page.getByRole('button', { name: 'Allow agent control', exact: true });
+    await allow.tap();
+    const take = page.getByRole('button', { name: 'Take control', exact: true });
+    await take.waitFor();
+    await mkdir(join(state, ...Array(DEFAULT_LIMITS.maxDepth + 1).fill('deeper')), { recursive: true });
+    const status = page.locator('.reader-refresh-status', { hasText: 'Some documentation changes may need a manual reload.' });
+    await status.waitFor();
+    const layouts = [];
+    for (const textScale of [100, 250]) {
+      await page.evaluate((scale) => { document.documentElement.style.fontSize = `${scale}%`; }, textScale);
+      const control = await page.locator('.reader-control').boundingBox();
+      const warning = await status.boundingBox();
+      assert.ok(control && warning && (warning.y + warning.height <= control.y || warning.x + warning.width <= control.x),
+        `the refresh notice must not cover any part of the control: ${JSON.stringify({ textScale, control, warning })}`);
+      assert.ok(control.x >= 0 && control.y >= 0 && control.x + control.width <= viewport.width && control.y + control.height <= viewport.height,
+        `the reader control must fit within the mobile viewport: ${JSON.stringify({ textScale, control })}`);
+      layouts.push({ textScale, height: control.height, gap: control.y - warning.y - warning.height });
+      await page.screenshot({ path: join(SCREENSHOTS, `live-refresh-takeover-${engine}-${textScale}.png`) });
+    }
+    assert.ok(layouts[1].height > layouts[0].height, 'the larger text must grow the control');
+    await take.tap();
+    await allow.waitFor();
+    assert.equal(await status.isVisible(), true, 'taking control must not hide the live refresh notice');
+    return { width: viewport.width, layouts, tookControl: true };
+  } finally {
+    agent.abort();
+    await page.close();
+  }
 }
 
 export async function runLiveRefresh(engine) {
   const project = await mkdtemp(join(tmpdir(), 'nessa-live-refresh-'));
   const file = join(project, 'docs/state/gate/README.md');
+  const token = randomBytes(32).toString('hex');
   let running, proxy, browser;
   try {
     await cp(fileURLToPath(new URL('../fixtures/details-repo/', import.meta.url)), project, { recursive: true });
@@ -50,18 +104,20 @@ export async function runLiveRefresh(engine) {
       await writeFile(`${file}.new`, text);
       await rename(`${file}.new`, file);
     };
-    running = await startVerificationServer(project);
+    running = await startVerificationServer(project, { NESSA_DOCS_LIVE_TOKEN: token });
     proxy = await interruptible(running.url);
     browser = await loadPlaywright()[engine].launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    let events;
-    page.on('response', (response) => {
-      if (new URL(response.url()).pathname === '/api/events' && response.ok()) events = response.url();
-    });
-    await page.goto(`${proxy.url}/docs/gate?view=details`);
-    await page.getByRole('heading', { name: 'Call gate', exact: true }).waitFor();
-    await page.waitForFunction(() => !!document.querySelector('.document-layout[data-view="details"]'));
-    assert.ok(events);
+    const [eventResponse] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/api/events' && response.ok(), { timeout: 15_000 }),
+      (async () => {
+        await page.goto(`${proxy.url}/docs/gate?view=details`);
+        await page.getByRole('heading', { name: 'Call gate', exact: true }).waitFor();
+        await page.locator('.document-layout[data-view="details"]').waitFor();
+        proxy.releaseEvents();
+      })(),
+    ]);
+    const events = new URL(eventResponse.url());
     const node = page.locator('figure[data-diagram-index="0"] [role="button"][data-detail-key="0"]').first();
     await node.click();
     const inspector = page.locator('dialog.detail-inspector[open] .inspector-body');
@@ -89,7 +145,7 @@ export async function runLiveRefresh(engine) {
     assert.equal(await page.locator('#main').evaluate((el) => el.scrollTop), position);
     assert.equal(await page.locator('.document-layout').getAttribute('data-view'), 'details');
     assert.equal(await page.locator('.tree-link[data-doc-id="gate"]').textContent().then((text) => text.trim()), 'Updated call gate');
-    const untrusted = await fetch(new URL(new URL(events).pathname + new URL(events).search, running.url), { headers: { Origin: 'https://invalid.example', 'Sec-Fetch-Site': 'cross-site' } });
+    const untrusted = await fetch(new URL(events.pathname + events.search, running.url), { headers: { Origin: 'https://invalid.example', 'Sec-Fetch-Site': 'cross-site' } });
     assert.equal(untrusted.status, 403);
     proxy.disconnect();
     await replace(original
@@ -101,10 +157,11 @@ export async function runLiveRefresh(engine) {
     assert.equal(await page.locator('#main').evaluate((el) => el.scrollTop), position);
     await mkdir(SCREENSHOTS, { recursive: true });
     await page.screenshot({ path: join(SCREENSHOTS, `live-refresh-${engine}.png`) });
+    const narrowTakeover = await verifyNarrowTakeover(browser, engine, running, project, token);
     const stopped = once(running.child, 'exit', { signal: AbortSignal.timeout(5_000) });
     running.stop();
     assert.deepEqual(await stopped, [0, null], 'the active reader stream must not block shutdown');
-    return { engine, updatedCatalog: true, updatedOpenView: true, refreshedSameVersion: true, preservedScroll: position, preservedSelection: true, refusedCrossOrigin: true, reconnectedAfter503: true, shutdownDrained: true };
+    return { engine, updatedCatalog: true, updatedOpenView: true, refreshedSameVersion: true, preservedScroll: position, preservedSelection: true, refusedCrossOrigin: true, reconnectedAfter503: true, narrowTakeover, shutdownDrained: true };
   } finally {
     await browser?.close();
     proxy?.close();

@@ -17,16 +17,19 @@ const NO_SLUGS = new Map<Token, string>();
 
 export function ReferencePeek({
   reference,
+  selection,
   modal,
   onClose,
 }: {
   reference: ResolvedReference | null;
+  selection: string;
   modal: boolean;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const openedSelection = useRef<string | null>(null);
   const titleId = useId();
   const preview = reference?.preview ?? null;
   const tokens = useMemo(() => (preview ? lexMarkdown(preview.body) : []), [preview]);
@@ -41,16 +44,20 @@ export function ReferencePeek({
     if (!element) return;
     if (preview === null) {
       if (element.open) element.close();
+      openedSelection.current = null;
       return;
     }
-    if (element.open && element.matches(':modal') !== modal) element.close();
-    if (!element.open) {
+    const keepingDialog = element.open && element.matches(':modal') === modal;
+    if (keepingDialog && openedSelection.current === selection) return;
+    if (!keepingDialog) {
+      if (element.open) element.close();
       if (modal) element.showModal();
       else element.show();
     }
+    openedSelection.current = selection;
     scroller.current?.scrollTo(0, 0);
     heading.current?.focus({ preventScroll: true });
-  }, [preview, modal]);
+  }, [preview, modal, selection]);
 
   useEscapeLayer(preview !== null, onClose, modal);
 

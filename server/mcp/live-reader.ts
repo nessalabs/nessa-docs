@@ -30,9 +30,20 @@ interface StreamAttempt {
   lastSelected?: ReaderTarget;
 }
 
+interface CommandOutcome {
+  readonly result: ReaderResult;
+  readonly unacknowledged: boolean;
+}
+
 const sameTarget = (a: ReaderTarget | undefined, b: ReaderTarget) =>
   a?.listener === b.listener && a.client === b.client && a.project === b.project && a.grant === b.grant;
-const refused = (code: ReaderResultCode): ReaderResult => ({ status: 'refused', code });
+const refused = (code: ReaderResultCode, unacknowledged = false): CommandOutcome =>
+  ({ result: { status: 'refused', code }, unacknowledged });
+const httpAdmissionRefusals = new Set([400, 403, 405, 413, 415, 421]);
+const brokerAdmissionRefusals = new Set<ReaderResultCode>([
+  'disconnected', 'canceled', 'ambiguous', 'unavailable', 'not-enabled', 'stale-target', 'not-pinned', 'busy',
+]);
+const brokerTerminations = new Set<ReaderResultCode>(['canceled', 'disconnected', 'timeout', 'unavailable']);
 const MAX_EVENT_CHARACTERS = 128 * 1024;
 const COMMAND_TIMEOUT = 15_000;
 
@@ -138,7 +149,7 @@ export function createLiveReaderBridge(config: LiveReaderConfig, request: typeof
       lifetime.abort();
       await task;
     },
-    async call(command: ReaderCommand, signal: AbortSignal): Promise<ReaderResult> {
+    async call(command: ReaderCommand, signal: AbortSignal): Promise<CommandOutcome> {
       const attempt = stream;
       if (!attempt) return refused('disconnected');
       await attempt.ready;
@@ -151,21 +162,32 @@ export function createLiveReaderBridge(config: LiveReaderConfig, request: typeof
       attempt.active = active;
       const timeout = AbortSignal.timeout(COMMAND_TIMEOUT);
       const commandSignal = AbortSignal.any([signal, attempt.signal, timeout]);
+      let unacknowledged = true;
+      const refuse = (code: ReaderResultCode) => refused(code, unacknowledged);
       try {
         const body: AgentCommand = { agent: attempt.agent, target, command };
         const response = await request(`${origin}/api/live/agent/command`, {
           method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' },
           body: JSON.stringify(body), redirect: 'error', signal: commandSignal,
         });
+        unacknowledged = !httpAdmissionRefusals.has(response.status);
         const parsed = agentCommandResponseSchema.safeParse(await response.json());
-        if (signal.aborted) return refused('canceled');
-        if (stream !== attempt || attempt.signal.aborted) return refused('disconnected');
-        if (timeout.aborted) return refused('timeout');
-        if (!parsed.success || (!response.ok && parsed.data.result.status === 'ok')) return refused('unavailable');
-        const routed = parsed.data.target;
-        if (routed && target && !sameTarget(target, routed)) return refused('stale-target');
-        if (active.revoked.some((revoked) => sameTarget(routed ?? target ?? undefined, revoked))) return refused('stale-target');
-        const { result } = parsed.data;
+        const envelope = parsed.success && (response.ok || parsed.data.result.status === 'refused') ? parsed.data : undefined;
+        if (envelope && unacknowledged) {
+          const { target: routed, result } = envelope;
+          if (routed && (!target || sameTarget(target, routed))) {
+            unacknowledged = result.status === 'refused' && !result.state && brokerTerminations.has(result.code);
+          } else if (!routed && result.status === 'refused' && !result.state && brokerAdmissionRefusals.has(result.code)) {
+            unacknowledged = false;
+          }
+        }
+        if (signal.aborted) return refuse('canceled');
+        if (stream !== attempt || attempt.signal.aborted) return refuse('disconnected');
+        if (timeout.aborted) return refuse('timeout');
+        if (!envelope) return refuse('unavailable');
+        const { target: routed, result } = envelope;
+        if (routed && target && !sameTarget(target, routed)) return refuse('stale-target');
+        if (active.revoked.some((revoked) => sameTarget(routed ?? target ?? undefined, revoked))) return refuse('stale-target');
         if (result.status === 'ok' && command.name === 'get_state' && routed) {
           attempt.pin = routed;
           attempt.lastSelected = routed;
@@ -173,9 +195,9 @@ export function createLiveReaderBridge(config: LiveReaderConfig, request: typeof
           (result.code === 'not-enabled' || result.code === 'stale-target' || result.code === 'disconnected')) {
           attempt.pin = undefined;
         }
-        return result;
+        return { result, unacknowledged };
       } catch {
-        return refused(signal.aborted ? 'canceled' : attempt.signal.aborted ? 'disconnected' : timeout.aborted ? 'timeout' : 'unavailable');
+        return refuse(signal.aborted ? 'canceled' : attempt.signal.aborted ? 'disconnected' : timeout.aborted ? 'timeout' : 'unavailable');
       } finally {
         attempt.active = undefined;
       }
@@ -223,11 +245,10 @@ export function registerLiveReader(server: McpServer, bridge: LiveReaderBridge) 
       _meta: { ui: { visibility: ['model'] } },
     }, async (input: unknown, context: ServerContext) => {
       const command = readerCommandSchema.safeParse({ name, input });
-      const result = command.success ? await bridge.call(command.data, context.mcpReq.signal) : refused('invalid-command');
-      const unknown = result.status === 'refused' && !result.state
-        && ['timeout', 'canceled', 'disconnected'].includes(result.code);
+      const { result, unacknowledged } = command.success
+        ? await bridge.call(command.data, context.mcpReq.signal) : refused('invalid-command');
       return {
-        content: [{ type: 'text' as const, text: (unknown
+        content: [{ type: 'text' as const, text: (!readOnly && unacknowledged
           ? 'No reader acknowledgement. If a command already took effect, it was not rolled back; check the reader before retrying.\n'
           : '') + JSON.stringify(result) }],
         structuredContent: result,

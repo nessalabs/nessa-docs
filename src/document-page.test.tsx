@@ -6,6 +6,8 @@ import type { DocumentResponse, DocumentSummary } from '../shared/api';
 import type { Fetched, ProjectReads } from './project-opening/read-port';
 import { ProjectContext } from './project-opening/project-context';
 import { DocumentPage } from './document-page';
+import { createReaderView, ReaderViewProvider } from './live-reader/view';
+import { TargetLink } from './markdown';
 
 function summary(id: string, title: string): DocumentSummary {
   return {
@@ -102,6 +104,26 @@ describe('sidebar document navigation', () => {
       );
     });
   }
+
+  it('closes the inspector before a registered Markdown anchor navigates', async () => {
+    const reader = createReaderView();
+    const registered = vi.spyOn(reader, 'registerElement');
+    const original = window.location.href;
+    const beforeNavigate = vi.fn(() => expect(window.location.href).toBe(original));
+    try {
+      await act(async () => {
+        root.render(<ReaderViewProvider value={reader}>
+          <TargetLink target={{ kind: 'anchor', fragment: 'next' }} readerLink readerBeforeNavigate={beforeNavigate}>
+            Next section
+          </TargetLink>
+        </ReaderViewProvider>);
+      });
+      const [element, action] = registered.mock.calls[0]!;
+      await act(async () => action.activate(element));
+      expect(beforeNavigate).toHaveBeenCalledOnce();
+      expect(window.location.hash).toBe('#next');
+    } finally { window.history.replaceState(null, '', original); }
+  });
 
   it('keeps the open page visible until the next page is ready', async () => {
     const alpha = page('alpha', 'Alpha', 'keep');

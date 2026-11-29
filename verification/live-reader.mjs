@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -101,6 +101,13 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     assert.equal(typeof (await accepted('pan_chart', { dx: 20, dy: 15 })).state.chart.x, 'number');
     await accepted('zoom_chart', { fit: true });
     await accepted('highlight', { id: admission.id, duration: 200 });
+    await accepted('click_element', { id: admission.id });
+    const inspectorAnchor = (await accepted('list_elements', { kind: 'link' })).data.elements
+      .find((item) => item.label === 'the refusal rules');
+    assert.ok(inspectorAnchor);
+    await accepted('click_element', { id: inspectorAnchor.id });
+    assert.match(page.url(), /#admission-refusal-rules$/);
+    assert.equal(await page.locator('dialog.detail-inspector[open]').count(), 0);
 
     assert.equal((await accepted('set_view', { view: 'details' })).state.view, 'details');
     const { sections } = (await accepted('list_sections')).data;
@@ -126,7 +133,15 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     await preview.getByText('Never return this note body', { exact: false }).waitFor();
     assert.doesNotMatch(JSON.stringify(openedNote), /Synthetic decision|Never return this note body/);
     assert.doesNotMatch((await accepted('read_visible_text')).data.text, /Synthetic decision|Never return this note body/);
-    await accepted('close_detail');
+    const docFile = join(project, 'docs/state/gate/README.md');
+    const docText = await readFile(docFile, 'utf8');
+    await writeFile(join(project, 'docs/decisions.md'), '# Decisions\n\n## ADR-1 Synthetic decision\n\nUpdated note body.\n');
+    await appendFile(docFile, '\nThe project changed.\n');
+    await preview.getByText('Updated note body.', { exact: true }).waitFor();
+    assert.doesNotMatch((await accepted('read_visible_text')).data.text, /Updated note body/);
+    await writeFile(docFile, docText.replace('The note is ADR-1.', 'The reference was removed.'));
+    await preview.waitFor({ state: 'hidden' });
+    await refused('open_source', { id: note.id }, ['stale-target', 'unsupported']);
     await refused('type_text', { field: 'open-project', text: '/tmp' });
     await refused('open_page', { path: '/etc/passwd' });
     await refused('open_source', { id: '/etc/passwd' }, ['stale-target', 'unsupported']);

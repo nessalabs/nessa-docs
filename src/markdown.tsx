@@ -421,11 +421,14 @@ export function ResolvedLink({
   return <TargetLink target={target} image={image} readerLink={readerLink} readerBeforeNavigate={readerBeforeNavigate}>{children}</TargetLink>;
 }
 
-function MarkdownAnchor({ fragment, children, readerLink }: {
-  fragment: string; children: ReactNode; readerLink: boolean;
+function MarkdownAnchor({ fragment, children, readerLink, beforeNavigate }: {
+  fragment: string; children: ReactNode; readerLink: boolean; beforeNavigate: (() => void) | undefined;
 }) {
   const href = `#${encodeURIComponent(fragment)}`;
-  const follow = () => navigate(href);
+  const follow = () => {
+    beforeNavigate?.();
+    navigate(href);
+  };
   const anchor = useReaderElement<HTMLAnchorElement>(readerLink
     ? { kind: 'link', label: '', target: href, activate: follow } : null);
   return <a ref={anchor} href={href} onClick={(event) => { event.preventDefault(); follow(); }}>{children}</a>;
@@ -445,7 +448,7 @@ export function TargetLink({ target, image, children, readerLink, readerBeforeNa
       return <AppLink to={documentPath(target.id, target.fragment)} className="doc-link"
         readerLabel={readerLink ? true : undefined} readerBeforeNavigate={readerBeforeNavigate}>{label}</AppLink>;
     case 'anchor':
-      return <MarkdownAnchor fragment={target.fragment} readerLink={readerLink ?? false}>{label}</MarkdownAnchor>;
+      return <MarkdownAnchor fragment={target.fragment} readerLink={readerLink ?? false} beforeNavigate={readerBeforeNavigate}>{label}</MarkdownAnchor>;
     case 'external':
       return (
         <a href={target.url} target="_blank" rel="noopener noreferrer" className="external-link">

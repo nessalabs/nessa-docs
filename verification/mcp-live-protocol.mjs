@@ -38,6 +38,8 @@ export async function verifyLiveMcpProtocol() {
   const notifications = [];
   const errors = [];
   let held;
+  let nextActionReply;
+  let title = 'Orders';
   const emit = (name, data) => events.at(-1).write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
   const http = createServer(async (request, response) => {
     try {
@@ -69,7 +71,13 @@ export async function verifyLiveMcpProtocol() {
           reply({ target: body.target, result: { status: 'refused', code: 'stale-target' } });
           return;
         }
-        reply({ target: body.target ?? target, result: success('Orders') });
+        if (body.command.name === 'next_page' && nextActionReply) {
+          const action = nextActionReply;
+          nextActionReply = undefined;
+          action(response, reply);
+          return;
+        }
+        reply({ target: body.target ?? target, result: success(title) });
       }
     } catch (error) {
       errors.push(error);
@@ -81,9 +89,11 @@ export async function verifyLiveMcpProtocol() {
   const client = new Client({ name: 'nessa-docs-live-protocol', version: '1.0.0' }, { supportedProtocolVersions: ['2025-11-25'] });
   client.setNotificationHandler('notifications/message', (message) => { notifications.push(message.params); });
   const call = (name, input = {}) => client.callTool({ name, arguments: input });
-  const refused = (result, code) => {
+  const refused = (result, code, unacknowledged = false) => {
     assert.equal(result.isError, true);
     assert.deepEqual(result.structuredContent, { status: 'refused', code });
+    if (unacknowledged) assert.match(result.content[0].text, /No reader acknowledgement.*check the reader before retrying/);
+    else assert.equal(result.content[0].text, JSON.stringify(result.structuredContent));
   };
   try {
     await client.connect(new StdioClientTransport({
@@ -106,10 +116,41 @@ export async function verifyLiveMcpProtocol() {
     assert.equal((await call('get_state', { target: nextGrant })).isError, true);
     assert.equal(calls.length, 2);
     refused(await call('click_element', { id: 'removed' }), 'stale-target');
-    assert.deepEqual((await call('next_page')).structuredContent, success('Orders'));
+    const accepted = await call('next_page');
+    assert.deepEqual(accepted.structuredContent, success('Orders'));
+    assert.equal(accepted.content[0].text, JSON.stringify(accepted.structuredContent));
     assert.deepEqual(calls.at(-1).target, target);
     assert.equal((await call('type_text', { field: 'open_project', text: '/tmp' })).isError, true);
     assert.equal(calls.length, 4);
+
+    const eventStream = events[0];
+    for (const [page, code, respond] of [
+      ['Truncated body', 'unavailable', (response) => {
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '64', Connection: 'close' });
+        response.end('{');
+      }],
+      ['Malformed acknowledgement', 'unavailable', (_, reply) => reply({ target, result: { status: 'ok' } })],
+      ['Wrong target', 'stale-target', (_, reply) => reply({ target: nextGrant, result: success('Wrong grant') })],
+      ['Broker timeout', 'timeout', (_, reply) => reply({ target, result: { status: 'refused', code: 'timeout' } })],
+    ]) {
+      nextActionReply = (response, reply) => {
+        title = page;
+        respond(response, reply);
+      };
+      const before = calls.length;
+      refused(await call('next_page'), code, true);
+      assert.equal(events[0], eventStream, page);
+      assert.deepEqual((await call('get_state')).structuredContent, success(page));
+      assert.deepEqual(calls.slice(before).map(({ command }) => command.name), ['next_page', 'get_state'], page);
+    }
+    nextActionReply = (_, reply) => reply({ result: { status: 'refused', code: 'canceled' } });
+    refused(await call('next_page'), 'canceled');
+    nextActionReply = (response) => {
+      response.writeHead(403, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: 'pairing-refused' }));
+    };
+    refused(await call('next_page'), 'unavailable');
+    assert.deepEqual((await call('get_state')).structuredContent, success(title));
 
     emit('state_changed', { target: nextGrant, state: state('Wrong grant') });
     emit('revoked', { target });
@@ -148,5 +189,5 @@ export async function verifyLiveMcpProtocol() {
     http.closeAllConnections();
     await new Promise((resolve) => http.close(resolve));
   }
-  console.log(JSON.stringify({ check: 'MCP live stdio: negotiated logging, tool discovery, direct results, scoped notifications, revoked reply rejection, bundle isolation', ok: true }));
+  console.log(JSON.stringify({ check: 'MCP live stdio: negotiated logging, tool discovery, direct results, scoped notifications, revoked reply rejection, unacknowledged actions without replay, bundle isolation', ok: true }));
 }

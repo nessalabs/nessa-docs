@@ -309,7 +309,22 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
   );
   const [expandedCharts, setExpandedCharts] = useState(0);
   const invoker = useRef<Element | null>(null);
-  const [peek, setPeek] = useState<ResolvedReference | null>(null);
+  const [peekSelection, setPeek] = useState<
+    | { kind: 'reference'; key: string; target: string }
+    | { kind: 'overview'; id: string }
+    | null
+  >(null);
+  const peek = useMemo<ResolvedReference | null>(() => {
+    if (!peekSelection) return null;
+    if (peekSelection.kind === 'reference') {
+      const { key, target } = peekSelection;
+      const current = Object.hasOwn(response.references, key) ? response.references[key] : undefined;
+      return current?.preview && JSON.stringify(current.target) === target ? current : null;
+    }
+    const { id } = peekSelection;
+    const preview = Object.hasOwn(response.linkedOverviews, id) ? response.linkedOverviews[id] : undefined;
+    return preview ? { rule: 'page', label: 'Overview', target: { kind: 'document', id, fragment: null }, preview } : null;
+  }, [peekSelection, response.references, response.linkedOverviews]);
   const peekFrom = useRef<HTMLElement | null>(null);
   // Where focus goes once the inspector has closed: the element it came from, or the link's destination.
   const focusAfterClose = useRef<Element | 'destination' | null>(null);
@@ -353,10 +368,12 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
     rules: response.referenceRules,
     resolved: response.references,
     onPeek: (reference, from) => {
+      const found = Object.entries(response.references).find(([, current]) => current === reference);
+      if (!found) return;
       invoker.current = null;
       setSelected(null);
       peekFrom.current = from;
-      setPeek(reference);
+      setPeek({ kind: 'reference', key: found[0], target: JSON.stringify(reference.target) });
     },
   }), [response.referenceRules, response.references]);
   const closePeek = useCallback(() => {
@@ -365,6 +382,12 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
     peekFrom.current = null;
     if (from?.isConnected) from.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (peekSelection && !peek) {
+      peekFrom.current = null;
+      setPeek(null);
+    }
+  }, [peekSelection, peek]);
   // A chart node that links to a page shows that page's overview in the same peek; the peek offers the page.
   const previewDocument = useCallback((id: string, element: Element) => {
     const overview = Object.hasOwn(response.linkedOverviews, id) ? response.linkedOverviews[id] : undefined;
@@ -375,7 +398,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
     invoker.current = null;
     setSelected(null);
     peekFrom.current = element instanceof HTMLElement || element instanceof SVGElement ? (element as HTMLElement) : null;
-    setPeek({ rule: 'page', label: 'Overview', target: { kind: 'document', id, fragment: null }, preview: overview });
+    setPeek({ kind: 'overview', id });
   }, [response.linkedOverviews]);
   // A side panel (details or peek) closes on a click outside it: a press and release that does not move,
   // so panning a chart beside it keeps it open. A press on a control does what that control does instead
@@ -733,7 +756,7 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
           onFollowLink={followLink}
           onPlaced={onPlaced}
         />
-        <ReferencePeek reference={peek} modal={narrow || expandedCharts > 0} onClose={closePeek} />
+        <ReferencePeek reference={peek} selection={JSON.stringify(peekSelection)} modal={narrow || expandedCharts > 0} onClose={closePeek} />
       </div>
     </>
   );

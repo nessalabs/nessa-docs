@@ -165,11 +165,13 @@ function ProjectApp({ source, unselected, projectId = null, projectTitle = null 
         Skip to content
       </a>
       <AppBar ref={toggleRef} sidebarOpen={sidebarOpen} onToggleSidebar={toggleSidebar} onHome={() => closeDrawer(false)} />
-      {currentId !== null || control === 'armed' ? <ReaderConsent status={control} canEnable={canEnable} enable={() => live.current?.enable()} takeControl={() => live.current?.takeControl()} /> : null}
-      {watchStatus !== 'active' ? <p className="reader-refresh-status" role="status">{watchStatus === 'reconnecting'
-        ? 'Reconnecting live updates…'
-        : watchStatus === 'partial' ? 'Some documentation changes may need a manual reload.'
-          : 'Live file updates are unavailable for this project.'}</p> : null}
+      <div className="reader-controls">
+        {currentId !== null || control === 'armed' ? <ReaderConsent status={control} canEnable={canEnable} enable={() => live.current?.enable()} takeControl={() => live.current?.takeControl()} /> : null}
+        {watchStatus !== 'active' ? <p className="reader-refresh-status" role="status">{watchStatus === 'reconnecting'
+          ? 'Reconnecting live updates…'
+          : watchStatus === 'partial' ? 'Some documentation changes may need a manual reload.'
+            : 'Live file updates are unavailable for this project.'}</p> : null}
+      </div>
       <aside
         id="sidebar"
         ref={sidebar}
