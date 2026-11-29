@@ -152,31 +152,31 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     }
 
     const gate = pages.find((entry) => entry.path.endsWith('gate/README.md'));
-    let release;
     let markPosted;
-    const held = new Promise((resolve) => { release = resolve; });
     const posted = new Promise((resolve) => { markPosted = resolve; });
     let heldOnce = false;
     await page.route('**/api/live/reader', async (route) => {
       if (!heldOnce && route.request().postDataJSON()?.kind === 'reply') {
         heldOnce = true;
-        markPosted();
-        await held;
+        markPosted(route.request().postData());
+        await route.abort();
+        return;
       }
       await route.continue();
     });
     const pending = call('open_page', { path: gate.path });
-    const rejectedLateReply = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/live/reader'
-      && response.request().postDataJSON()?.kind === 'reply');
-    try {
-      await Promise.race([posted, pending.then((result) => { throw new Error('No held browser reply: ' + JSON.stringify(result)); })]);
-      assert.match(page.url(), /\/docs\/gate/);
-      await page.locator('.tree-link[data-doc-id="review"]').click();
-      await allow(page).waitFor();
-      assert.equal((await pending).isError, true);
-    } finally { release(); }
-    assert.equal((await rejectedLateReply).status(), 409);
+    const lateBody = await Promise.race([posted, pending.then((result) => {
+      throw new Error('No held browser reply: ' + JSON.stringify(result));
+    })]);
+    assert.match(page.url(), /\/docs\/gate/);
+    await page.locator('.tree-link[data-doc-id="review"]').click();
+    await allow(page).waitFor();
+    assert.equal((await pending).isError, true);
     await page.unroute('**/api/live/reader');
+    const lateStatus = await page.evaluate(async (body) => (await fetch('/api/live/reader', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+    })).status, lateBody);
+    assert.equal(lateStatus, 409);
     assert.match(page.url(), /\/docs\/review/);
     await allow(page).waitFor();
     for (let attempt = 0; !notifications.some((event) => event.event === 'state_changed' && event.state?.page?.path === review.path); attempt++) {
@@ -194,25 +194,25 @@ for (const engine of engines.length ? engines : ['chromium', 'webkit']) {
     await allow(page).click();
     await take(page).waitFor();
     await accepted('get_state');
-    let markClosingReply, releaseClosingReply;
+    let markClosingReply;
     const closingReplyPosted = new Promise((resolve) => { markClosingReply = resolve; });
-    const closingReplyHeld = new Promise((resolve) => { releaseClosingReply = resolve; });
     await page.route('**/api/live/reader', async (route) => {
       if (route.request().postDataJSON()?.kind === 'reply') {
+        await route.abort();
         markClosingReply();
-        await closingReplyHeld;
+        return;
       }
-      if (!page.isClosed()) await route.continue();
+      await route.continue();
     });
     const closingCommand = call('open_page', { path: review.path });
-    try {
-      await Promise.race([closingReplyPosted, closingCommand.then((result) => { throw new Error('No reply was pending at close: ' + JSON.stringify(result)); })]);
-      assert.match(page.url(), /\/docs\/review/);
-      await page.close();
-      const disconnected = await closingCommand;
-      assert.equal(disconnected.isError, true);
-      assert.ok(['disconnected', 'stale-target'].includes(disconnected.structuredContent?.code), JSON.stringify(disconnected));
-    } finally { releaseClosingReply(); }
+    await Promise.race([closingReplyPosted, closingCommand.then((result) => {
+      throw new Error('No reply was pending at close: ' + JSON.stringify(result));
+    })]);
+    assert.match(page.url(), /\/docs\/review/);
+    await page.close();
+    const disconnected = await closingCommand;
+    assert.equal(disconnected.isError, true, JSON.stringify(disconnected));
+    assert.ok(['disconnected', 'stale-target'].includes(disconnected.structuredContent?.code), JSON.stringify(disconnected));
     const reopened = await browser.newPage();
     await reopened.goto(`${running.url}/docs/gate`);
     await allow(reopened).waitFor();

@@ -18,7 +18,7 @@ sources:
   - src/live-reader/connection.ts
   - src/live-reader/view.ts
   - src/router.tsx
-sourceRevision: "fcde35ffbd576859d759ef2071c93c75f3cf3e6f"
+sourceRevision: "5c2b2b98c0ede6de6f43e2113e45125dc2eafeac"
 diagramLinks: {}
 model:
   spec: tla/LiveReader.tla
@@ -54,9 +54,9 @@ model:
     Timeout: The broker reports outcome unknown and stops waiting.
     ObserveCancel: The tab observes request cancellation and blocks queued work.
 modelCheck:
-  sourceRevision: "fcde35ffbd576859d759ef2071c93c75f3cf3e6f"
+  sourceRevision: "5c2b2b98c0ede6de6f43e2113e45125dc2eafeac"
   checker: tlc-1.7.4
-  date: 2026-11-29T22:49:19.311Z
+  date: 2026-11-29T23:06:03.220Z
   config: tla/LiveReader.cfg
   modelDigest: 37cb322228ba42aa27848fe1625add05a6f7c875d81c1b1b62b880e0234a17d4
   states: 1843
@@ -173,8 +173,10 @@ only the reader's allowed actions. A source target can open an existing resolved
 preview or return unavailable. Its result contains only the existing reference
 label and repository-relative path, not the preview title or note body.
 Commands cannot accept a local path, open a project, read a local file, or run
-arbitrary script. Publishing an MCP bundle into a repository, or reading it
-through the local browser, is separate (#26).
+arbitrary script. Narration prunes offscreen ranges before checking individual
+text against its clipping bounds. The model does not check layout or narration.
+The separate [project MCP mode](mcp-project.md) reads and validates direct agent
+edits without writing to the repository.
 
 ## Where the rules are enforced
 

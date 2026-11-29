@@ -1,13 +1,15 @@
 # Live reader verification
 
-Reviewed implementation: `fcde35ffbd576859d759ef2071c93c75f3cf3e6f`.
+Reviewed implementation: `5c2b2b98c0ede6de6f43e2113e45125dc2eafeac`.
 Tests use synthetic fixture projects, the real loopback Node server, a real
 MCP stdio client, and Playwright Chromium and WebKit on Linux.
 
 | Check | Evidence |
 | --- | --- |
 | `npm run verify:live-reader` | Both engines opened a chart explanation from MCP, changed views, used history, searched, and opened an already resolved note without getting its preview title or contents. Both rejected ambiguous tabs, old element IDs, a project field, arbitrary paths, a foreign browser origin and an invalid native token. |
-| Hand and disconnect | In both engines the browser applied a command, the harness held its reply, and hand navigation won. The late reply received HTTP 409; MCP received the committed hand destination once. A command pending when a tab closed was refused, a new tab required fresh consent, and server shutdown drained both stream types. |
+| Long-page narration | A fixture scrolls past 240 paragraphs, then reads the visible section. The old walker returned an empty string; the new walk excludes the offscreen prefix without increasing its layout-read budget. |
+| Combined project mode | Run the same journey with `NESSA_VERIFY_MCP_PROJECT=1` to check that project validation and live navigation coexist and that `replace_docs` is still refused. |
+| Hand and disconnect | In both engines the browser applied a command, the harness captured and blocked its reply, and hand navigation won. Replaying that exact reply received HTTP 409; MCP received the committed hand destination once. A command pending when a tab closed was refused, a new tab required fresh consent, and server shutdown drained both stream types. |
 | `node verification/live-refresh.mjs` | Both engines caught an atomic edit and a same-version evidence change, retained Details, its chart selection, route and scroll (180 px), and caught up after a stream interruption and HTTP 503. |
 | `npm run verify:mcp` | Default and live stdio protocol checks passed, and both embedded MCP Apps browser harnesses passed. This is not a verified ChatGPT desktop host connection. |
 | `npm run verify:extension` | Chromium extension harness passed 20/20; both distribution ZIPs were rebuilt. |
