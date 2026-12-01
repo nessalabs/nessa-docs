@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Token, Tokens } from 'marked';
-import { ChevronRight, ListTree } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { CatalogIssue, DiagramDetail, DocumentResponse, DocumentSummary, LinkTarget, ResolvedReference, UnknownDocumentResponse } from '../shared/api';
 import { useProjectReads } from './project-opening/project-context';
 import { groupByKind, KIND_NAME, KIND_SINGULAR } from './kinds';
@@ -28,6 +28,7 @@ import { useReaderHost } from './host';
 import { RuleBadge, RuleCheckControls, RulePath, ruleVerification, useRuleDisclosure } from './rule-check';
 import type { ProjectReads } from './project-opening/read-port';
 import { useEscapeLayer } from './layers';
+import { OutlineMenu } from './outline-menu';
 import { useNarrow } from './viewport';
 import { useReaderRegistry } from './live-reader/view';
 
@@ -766,55 +767,6 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
 const KEEPS_SIDE_PANEL = '.detail-inspector, button, a[href], input, select, textarea, summary, label, [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="tab"], [role="slider"]';
 
 /** "On this page": the headings, one click away instead of a permanent column. */
-function OutlineMenu({ headings, hrefFor, pending }: { headings: readonly Heading[]; hrefFor: (slug: string) => string; pending: boolean }) {
-  const [open, setOpen] = useState(false);
-  const menuId = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  useEscapeLayer(open, () => {
-    setOpen(false);
-    button.current?.focus();
-  });
-  useEffect(() => {
-    if (pending) setOpen(false);
-  }, [pending]);
-  useEffect(() => {
-    if (!open) return;
-    list.current?.querySelector<HTMLElement>('a')?.focus();
-    const onPointer = (event: PointerEvent) => {
-      if (!list.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node)) setOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointer);
-    return () => window.removeEventListener('pointerdown', onPointer);
-  }, [open]);
-  return (
-    <div className="outline-menu">
-      <IconButton ref={button} label="On this page" aria-expanded={open} aria-controls={menuId} disabled={pending} onClick={() => setOpen((v) => !v)} data-action="outline">
-        <ListTree />
-      </IconButton>
-      {open ? (
-        <div ref={list} id={menuId} className="popover outline" role="navigation" aria-label="On this page">
-          <ul>
-            {headings.map((heading) => (
-              <li key={heading.slug} data-depth={heading.depth}>
-                <a
-                  href={hrefFor(heading.slug)}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    setOpen(false);
-                    navigate(hrefFor(heading.slug));
-                  }}
-                >
-                  {heading.text}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function ChildList({ items }: { items: readonly DocumentSummary[] }) {
   return (
