@@ -15,7 +15,6 @@ try {
       await page.goto(`${server.url}/docs/gate`);
       await page.locator('article.document').waitFor();
       await waitForDiagrams(page);
-      const before = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       await page.locator('svg g.node[role="button"][data-detail-key]').first().click();
       const dialog = page.locator('dialog.detail-inspector[open]');
       await dialog.waitFor();
@@ -30,7 +29,7 @@ try {
       });
       assert.ok(facts.badgeRight <= facts.headRight + 0.5, `${width}: ${JSON.stringify(facts)}`);
       assert.ok(facts.codeRight <= facts.badgeLeft + 0.5, `${width}: ${JSON.stringify(facts)}`);
-      assert.ok(facts.overflow <= before, `${width}: page overflow grew from ${before} to ${facts.overflow}`);
+      assert.equal(facts.overflow, 0);
       console.log(`PASS long node identifier fits beside the Badge: ${width}`);
     } finally {
       await context.close();

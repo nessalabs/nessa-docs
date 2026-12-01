@@ -27,7 +27,10 @@
     "build:extension": "node extension/build.mjs",
     "verify:extension": "npm run build:extension --silent && node verification/extension.mjs",
     "package:extension": "node extension/build.mjs --package",
-    "sync:plugin": "node scripts/claude-plugin.mjs"
+    "sync:plugin": "node scripts/claude-plugin.mjs",
+    "verify:arabic": "node verification/arabic.mjs",
+    "verify:review-flows": "node verification/review-flows.mjs",
+    "verify:details-direction": "node verification/details-direction.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

@@ -6,11 +6,6 @@ on:
   push:
     branches:
       - main
-      - feat/arabic-rtl
-      - feat/compact-outline
-      - feat/project-docs-identity
-      - feat/inspector-header-layout
-      - test/combined-reader-prs
   workflow_dispatch:
 
 permissions:

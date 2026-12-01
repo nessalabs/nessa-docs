@@ -38,7 +38,6 @@ try {
       await page.goto(`${server.url}/docs/gate`);
       await page.locator('article.document').waitFor();
       await waitForDiagrams(page);
-      const overflowBefore = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       const edge = page.locator('.diagram-edge-detail').first();
       await edge.click();
       const dialog = page.locator('dialog.detail-inspector[open]');
@@ -76,7 +75,7 @@ try {
         assert.equal(facts.label.direction, authored === 'ar' ? 'rtl' : 'ltr');
         assert.ok(facts.relation.y >= Math.max(facts.title.bottom,facts.close.bottom));
         assert.equal(facts.closeReachable,true);
-        assert.ok(facts.pageOverflow <= overflowBefore, `page overflow grew from ${overflowBefore} to ${facts.pageOverflow}`);
+        assert.equal(facts.pageOverflow,0);
         assert.deepEqual(errors,[]);
         console.log(`PASS ${authored} header in ${language} UI at ${width}px`);
       } catch (error) {
