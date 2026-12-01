@@ -1,3 +1,4 @@
+import { useDocsName } from './project-brand';
 // One document. The reading pane gives its width to the prose and diagrams;
 // provenance (file, sources, warnings) is a closed footer and the outline is
 // one click away in the titlebar rather than a permanent column. A chart
@@ -240,6 +241,7 @@ function detailInvoker(root: HTMLElement | null, key: string | null, preferred: 
 function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }: {
   response: DocumentResponse; focusOnLoad: boolean; onChecked: () => void; pending: boolean; readerReady: boolean;
 }) {
+  const docsName = useDocsName();
   const { document, breadcrumbs, children, sources, issues } = response;
   const reader = useReaderRegistry();
   const readerRoot = useRef<HTMLDivElement>(null);
@@ -510,8 +512,8 @@ function DocumentView({ response, focusOnLoad, onChecked, pending, readerReady }
   }, []);
 
   useEffect(() => {
-    window.document.title = `${document.title} · Nessa Docs`;
-  }, [document.title]);
+    window.document.title = `${document.title} · ${docsName}`;
+  }, [document.title, docsName]);
   useEffect(() => {
     if (focusOnLoad) title.current?.focus({ preventScroll: true });
   }, [focusOnLoad]);
@@ -768,6 +770,7 @@ const KEEPS_SIDE_PANEL = '.detail-inspector, button, a[href], input, select, tex
 
 /** "On this page": the headings, one click away instead of a permanent column. */
 
+
 function ChildList({ items }: { items: readonly DocumentSummary[] }) {
   return (
     <section className="child-section" aria-label="Contents">
@@ -884,8 +887,9 @@ function waitForPoll(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function UnknownDocument({ response }: { response: UnknownDocumentResponse }) {
+  const docsName = useDocsName();
   useEffect(() => {
-    window.document.title = 'Document not found · Nessa Docs';
+    window.document.title = `Document not found · ${docsName}`;
   }, []);
   return (
     <>
