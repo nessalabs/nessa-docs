@@ -25,6 +25,13 @@ export function log(...parts) {
   console.error('[verify]', ...parts);
 }
 
+// WebKit reports a same-origin fetch or EventSource that a navigation cancelled as an access-control page error.
+// Same-origin loads never fail access control, so these are cancellations, not faults.
+function cancelledByNavigation(text, pageUrl) {
+  if (!/cannot load .* due to access control checks/.test(text)) return false;
+  try { return text.includes(new URL(pageUrl).host); } catch { return false; }
+}
+
 /** Opens a page that records console errors, page errors, and failed requests. */
 export async function openPage(browser, viewport) {
   const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
@@ -33,7 +40,11 @@ export async function openPage(browser, viewport) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.console.push({ text: message.text(), url: page.url() });
   });
-  page.on('pageerror', (error) => errors.page.push({ text: String(error), url: page.url() }));
+  page.on('pageerror', (error) => {
+    const text = String(error);
+    if (cancelledByNavigation(text, page.url())) return;
+    errors.page.push({ text, url: page.url() });
+  });
   page.on('requestfailed', (request) => {
     errors.requests.push({ url: request.url(), failure: request.failure()?.errorText ?? 'failed' });
   });
