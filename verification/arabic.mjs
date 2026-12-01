@@ -6,11 +6,12 @@ import {mkdirSync} from 'node:fs';
 import {loadPlaywright, waitForDiagrams} from './lib.mjs';
 import {startVerificationServer} from './server.mjs';
 const server=await startVerificationServer(fileURLToPath(new URL('../fixtures/arabic-repo',import.meta.url)));
-const browser=await loadPlaywright().chromium.launch();
 const output=process.env.EVIDENCE_DIR;
-if(output)mkdirSync(output,{recursive:true});
 const errors=[];
+let browser;
 try {
+ browser=await loadPlaywright().chromium.launch();
+ if(output)mkdirSync(output,{recursive:true});
  const context=await browser.newContext({locale:'ar',viewport:{width:1440,height:1000},reducedMotion:'reduce'});
  const page=await context.newPage(); page.on('pageerror',e=>errors.push(String(e)));
  await page.goto(server.url); await page.locator('article.document').waitFor(); await waitForDiagrams(page);
@@ -59,4 +60,4 @@ try {
  await page.locator('[data-language-option="en"]').click();assert.equal(await page.locator('html').getAttribute('lang'),'en');
  await page.evaluate(()=>localStorage.setItem('nessa-state-browser:language','unknown'));await page.reload();assert.equal(await page.locator('html').getAttribute('lang'),'ar');
  assert.deepEqual(errors,[]);console.log('Arabic desktop, phone, search, mixed direction, persistence, drawer focus and English fallback passed.');
-}finally{try{await browser.close()}finally{server.stop()}}
+}finally{try{await browser?.close()}finally{server.stop()}}

@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { t, useLanguage } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectOutcome, FolderPickerStatus } from '../../shared/projects';
 import type { ProjectSource } from './read-port';
@@ -24,7 +24,8 @@ export function OpenProject({ source, initial }: { source: ProjectSource; initia
     source.pickerStatus(controller.signal).then((status) => { if (!controller.signal.aborted) setPickerStatus(status); }, () => undefined);
     return () => controller.abort();
   }, [source]);
-  useEffect(() => { document.title = 'Open project · Nessa Docs'; }, []);
+  const language = useLanguage();
+  useEffect(() => { document.title = `${t('Open project')} · Nessa Docs`; }, [language]);
   const open = async (example = false) => {
     pending.current?.abort();
     const controller = new AbortController();

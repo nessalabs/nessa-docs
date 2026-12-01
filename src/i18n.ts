@@ -6,7 +6,7 @@ const KEY = 'nessa-state-browser:language';
 const listeners = new Set<() => void>();
 export function readLanguage(): Language {
   try { const saved = window.localStorage.getItem(KEY); if (saved === 'ar' || saved === 'en') return saved; } catch { /* Storage can be disabled. */ }
-  return window.navigator.language.toLowerCase().startsWith('ar') ? 'ar' : 'en';
+  return /^ar(-|$)/.test(window.navigator.language.toLowerCase()) ? 'ar' : 'en';
 }
 let current: Language | undefined;
 export function applyLanguage(language: Language) {

@@ -39,8 +39,10 @@ export function SettingsPage({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = `${t('Settings')} · ${docsName}`;
+  }, [language, docsName]);
+  useEffect(() => {
     if (focusOnLoad) heading.current?.focus({ preventScroll: true });
-  }, [focusOnLoad, language, docsName]);
+  }, [focusOnLoad]);
   return (
     <>
       <Titlebar current={t("Settings")} />

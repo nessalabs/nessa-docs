@@ -10,7 +10,8 @@ export function OutlineMenu({ headings, hrefFor, pending = false, label = "On th
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const location = useSearchAndHash();
-  const selected = location.split("#")[1] ?? "";
+  const fragment = location.split("#")[1] ?? "";
+  const selected = (() => { try { return decodeURIComponent(fragment); } catch { return fragment; } })();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useEscapeLayer(open, () => {
@@ -42,7 +43,7 @@ export function OutlineMenu({ headings, hrefFor, pending = false, label = "On th
               <li key={heading.slug} data-depth={heading.depth}>
                 <a
                   href={hrefFor(heading.slug)}
-                  aria-current={selected === encodeURIComponent(heading.slug) ? "location" : undefined}
+                  aria-current={selected === heading.slug ? "location" : undefined}
                   onClick={(event) => {
                     event.preventDefault();
                     setOpen(false);
@@ -51,7 +52,7 @@ export function OutlineMenu({ headings, hrefFor, pending = false, label = "On th
                 >
                   <span className="outline-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
                   <span dir="auto" className="outline-label">{heading.text}</span>
-                  {selected === encodeURIComponent(heading.slug) ? <Check aria-hidden="true" /> : null}
+                  {selected === heading.slug ? <Check aria-hidden="true" /> : null}
                 </a>
               </li>
             ))}

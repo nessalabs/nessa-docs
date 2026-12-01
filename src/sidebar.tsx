@@ -140,8 +140,8 @@ function Row(props: {
         ) : null}
         <span className="row-label" dir="auto">{document.title}</span>
         {document.work ? (
-          <span className="row-work" data-work-state={document.work.state} title={`Work: ${WORK_TEXT[document.work.state]}${document.work.blocked > 0 ? `, ${document.work.blocked} blocked` : ''}`}>
-            {WORK_TEXT[document.work.state]}
+          <span className="row-work" data-work-state={document.work.state} title={`${t('Work')}: ${t(WORK_TEXT[document.work.state])}${document.work.blocked > 0 ? `, ${t('{count} blocked').replace('{count}', String(document.work.blocked))}` : ''}`}>
+            {t(WORK_TEXT[document.work.state])}
           </span>
         ) : null}
         <RuleStatusIcon model={document.model !== undefined} modelCheck={document.modelCheck} stale={document.modelCheckStale} />
