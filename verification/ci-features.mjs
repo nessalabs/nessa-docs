@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 const scripts = [
   'arabic', 'review-flows', 'details-direction',
-  'project-brand', 'inspector-header', 'outline-menu',
+  'project-brand', 'inspector-header', 'inspector-node-header', 'outline-menu',
 ];
 let failed = false;
 for (const name of scripts) {
