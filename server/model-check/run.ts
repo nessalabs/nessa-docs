@@ -147,7 +147,7 @@ async function runTlc(
     const broken = brokenRule(report, request.steps, request.nodeIds);
     if (broken) return { kind: 'violation', states, broken };
     const detail = firstProblem(report);
-    return { kind: 'failed', message: detail ?? 'TLC stopped without a result. No rule was marked as held.' };
+    return { kind: 'failed', message: detail ?? withoutResult(result, report) };
   } catch (error) {
     if (reason === 'cancel' || request.signal.aborted) return { kind: 'cancelled' };
     const message = error instanceof Error ? error.message : 'TLC could not be started.';
@@ -156,6 +156,12 @@ async function runTlc(
     clearTimeout(timer);
     request.signal.removeEventListener('abort', onCancel);
   }
+}
+
+function withoutResult(result: CommandResult, report: string): string {
+  const ended = result.signal ? `signal ${result.signal}` : `exit code ${result.code}`;
+  const last = report.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('@!@!@')).slice(-3).join(' | ');
+  return `TLC stopped without a result (${ended}; last output: ${last.slice(-300) || 'none'}). No rule was marked as held.`;
 }
 
 function firstProblem(output: string): string | null {
@@ -189,7 +195,9 @@ export const nodeCommandRunner: CommandRunner = {
         options.signal.removeEventListener('abort', onAbort);
         reject(error);
       });
-      child.on('exit', (code, signal) => {
+      // 'close', not 'exit': a program's last output can still be in the
+      // pipes when it exits, and the verdict is usually in that last output.
+      child.on('close', (code, signal) => {
         options.signal.removeEventListener('abort', onAbort);
         resolve({ code, signal, stdout, stderr });
       });

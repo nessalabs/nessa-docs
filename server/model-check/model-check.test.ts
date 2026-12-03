@@ -113,6 +113,22 @@ describe('checkSpec', () => {
     expect(result).toMatchObject({ state: 'passed', findings: { held: ['NoWriteAfterClose', 'OnlyOpenOrClosed'], broke: [], unchecked: [] } });
   });
 
+  it('names how TLC ended and its last output when it gives no verdict', async () => {
+    const text = '@!@!@STARTMSG 2185:0 @!@!@\nStarting...\n@!@!@ENDMSG 2185 @!@!@\nComputing initial states...\n';
+    const result = await checkSpec({
+      ...base,
+      signal: new AbortController().signal,
+      run: runner(async (_config, _signal, onOutput) => {
+        onOutput(text);
+        return { code: 137, signal: null, stdout: text, stderr: '' };
+      }),
+    });
+    expect(result).toEqual({
+      state: 'failed',
+      message: 'TLC stopped without a result (exit code 137; last output: Starting... | Computing initial states...). No rule was marked as held.',
+    });
+  });
+
   it('records a broken rule and holds the rule that remains', async () => {
     const result = await checkSpec({
       ...base,
