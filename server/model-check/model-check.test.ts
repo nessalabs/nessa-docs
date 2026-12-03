@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -111,6 +111,35 @@ describe('checkSpec', () => {
       }),
     });
     expect(result).toMatchObject({ state: 'passed', findings: { held: ['NoWriteAfterClose', 'OnlyOpenOrClosed'], broke: [], unchecked: [] } });
+  });
+
+  it('starts each round in a state directory of its own, as TLC refuses one that exists', async () => {
+    let rounds = 0;
+    const result = await checkSpec({
+      ...base,
+      signal: new AbortController().signal,
+      run: {
+        async run(_command, args, options) {
+          rounds += 1;
+          // TLC's own default when no -metadir is given: one directory per second.
+          const flag = args.indexOf('-metadir');
+          const metadir = flag >= 0 ? (args[flag + 1] ?? '') : join(options.cwd, 'states', '26-12-03-22-39-55');
+          if (!existsSync(metadir)) {
+            mkdirSync(metadir, { recursive: true });
+          } else {
+            const text = 'Error: TLC could not make a directory for the disk files it needs to write.\n    at util.FileUtil.makeMetaDir(FileUtil.java:252)\n';
+            options.onOutput(text);
+            return { code: 1, signal: null, stdout: text, stderr: '' };
+          }
+          const config = await readFile(join(options.cwd, 'Attachment.cfg'), 'utf8');
+          const report = config.includes('NoWriteAfterClose') ? brokenReport() : passedReport();
+          options.onOutput(report);
+          return { code: config.includes('NoWriteAfterClose') ? 12 : 0, signal: null, stdout: report, stderr: '' };
+        },
+      },
+    });
+    expect(rounds).toBe(2);
+    expect(result).toMatchObject({ state: 'broke', findings: { held: ['OnlyOpenOrClosed'], broke: [{ rule: 'NoWriteAfterClose' }], unchecked: [] } });
   });
 
   it('names how TLC ended and its last output when it gives no verdict', async () => {

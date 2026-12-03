@@ -63,7 +63,7 @@ export async function checkSpec(request: CheckRequest): Promise<CheckRunResult> 
       await writeFile(join(directory, `${moduleName}.tla`), request.spec);
       await writeFile(join(directory, `${moduleName}.cfg`), config);
       request.onProgress?.(`Checking ${remaining.length} rule${remaining.length === 1 ? '' : 's'}…`);
-      const outcome = await runTlc(run, request, directory, moduleName, limits);
+      const outcome = await runTlc(run, request, directory, moduleName, limits, join(directory, 'states', String(round)));
       if (outcome.kind === 'cancelled') return { state: 'cancelled' };
       if (outcome.kind === 'failed') return { state: 'failed', message: outcome.message };
       states = Math.max(states, outcome.states);
@@ -108,6 +108,7 @@ async function runTlc(
   directory: string,
   moduleName: string,
   limits: { readonly maxDistinctStates: number; readonly timeoutMs: number },
+  metadir: string,
 ): Promise<TlcOutcome> {
   const child = new AbortController();
   let reason: 'cancel' | 'cap' | 'timeout' | null = null;
@@ -126,6 +127,10 @@ async function runTlc(
       '-cp', request.jar,
       'tlc2.TLC',
       '-workers', '1',
+      // TLC names its own state directory by the second it starts and stops
+      // when that directory exists, so a round started within the same second
+      // as the last would end with no result. Each round gets its own.
+      '-metadir', metadir,
       '-tool',
       '-config', `${moduleName}.cfg`,
       moduleName,
