@@ -81,6 +81,54 @@ not install that connection or change host configuration.
 
 For restart-safe local saving, see [durable bundles](durable-bundles.md).
 
+## Serve over HTTP for remote agents
+
+Agents that run elsewhere, such as a cloud bot or a hosted chat app, connect to
+an MCP server by URL rather than by starting a local process. The HTTP entry
+point serves the same bundle tools over
+[Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http):
+
+```sh
+npm run build
+export NESSA_DOCS_MCP_HTTP_TOKEN="$(openssl rand -hex 32)"
+npm run start:mcp:http   # http://127.0.0.1:4312/mcp
+```
+
+Every request sends `Authorization: Bearer <token>`. The token is required, must
+be at least 32 characters, and is compared in constant time. Configure the
+client with the URL and that header.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `NESSA_DOCS_MCP_HTTP_TOKEN` | none (required) | Shared bearer secret |
+| `NESSA_DOCS_MCP_HTTP_PORT` | `4312` | Listening port |
+| `NESSA_DOCS_MCP_HTTP_BIND` | `127.0.0.1` | Listening address |
+| `NESSA_DOCS_MCP_HTTP_ALLOWED_HOSTS` | none | Extra public hostnames, comma separated, no scheme or port |
+| `NESSA_DOCS_MCP_HTTP_CHECKS` | off | `1` registers `check_model` |
+
+To reach it from the internet, put it behind an HTTPS reverse proxy or tunnel
+and add the public hostname to `NESSA_DOCS_MCP_HTTP_ALLOWED_HOSTS`. The server
+checks the `Host` header, and any browser `Origin`, against `localhost`,
+`127.0.0.1`, `[::1]` and those names, which blocks DNS rebinding. It speaks plain
+HTTP itself, so never expose the port without TLS in front of it.
+
+Each MCP session gets its own server and memory bundle, so two callers never
+see each other's pages. A session ends on `DELETE`, after 30 minutes without a
+request, or when the process stops; its pages are gone then. At most 16
+sessions are open at once (idle ones are closed first), and a request body is
+limited to 1 MiB, which fits the bundle limits below.
+
+The HTTP server refuses to start with `NESSA_DOCS_MCP_PROJECT`,
+`NESSA_DOCS_STORE` or `NESSA_DOCS_LIVE_TOKEN` set. Reading a local project,
+saving to a private store and controlling a paired reader tab stay with the
+local stdio process. `check_model` is off by default because it downloads the
+checker and runs TLC on the server; turn it on only for callers you trust with
+that.
+
+The token is one shared secret, not per-user sign-in: anyone holding it can
+open sessions. Rotate it by restarting with a new value. OAuth for public
+multi-user hosting is not implemented.
+
 ## Read a local project without writing it
 
 For a trusted local stdio host, set `NESSA_DOCS_MCP_PROJECT=/absolute/path/to/project`
@@ -197,9 +245,10 @@ its scope/revision through validation. A lost/unconfirmed acknowledgement must
 be reconciled with `read_docs` before retry. The store drains admitted disk work
 before releasing its writer lock on graceful shutdown.
 
-There is no tenant/account service or network listener. Scope is the MCP
+There is no tenant/account service. Over stdio, scope is the MCP
 process/store, not a chat conversation; callers sharing it share its bundle.
-Run separate processes/stores for separate document sessions. A UI reload needs
+Run separate processes/stores for separate document sessions. Over HTTP, scope
+is the MCP session, as described in [Serve over HTTP](#serve-over-http-for-remote-agents). A UI reload needs
 the host to replay its tool result; Refresh obtains the accepted revision.
 Selecting a page shares scope/revision/document ID through
 `ui/update-model-context` when supported, without triggering a new model turn.
@@ -247,9 +296,11 @@ documents. The thread entrypoint metadata and side detail layout pass local
 protocol and browser tests. A fresh Codex `app-server` connection now lists
 the resource and entrypoint; the revised descriptor still needs a desktop host
 reconnection and visible panel check. See the [right-panel plan](mcp-right-panel-plan.md).
-No tunnel, public deployment, or remote
-storage was added. A production remote version needs an authenticated, tenant-scoped
-store/HTTP adapter; do not expose this local process/store as a shared service.
+The HTTP entry point is verified with the official SDK client over a real
+socket (`npm run verify:mcp-http`); no actual remote host session is recorded
+yet. No public deployment or remote storage was added. Public multi-user
+hosting needs per-user sign-in and durable tenant storage; do not expose the
+local stdio process or its store as a shared service.
 Use synthetic documents when doing the next actual host test. See [the recorded local results](../verification/MCP-RESULTS.md). Record the host
 version, capability advertisement, UI result, permissions/refusals, payload
 limit and reconnect behavior before claiming that host is supported.
