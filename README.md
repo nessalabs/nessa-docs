@@ -70,7 +70,10 @@ the [store example](examples/store) is a complete map.
   register it with
   `codex mcp add nessa-docs -- node "$PWD/dist/server/server/mcp/main.js"`.
   Pages are kept in memory unless you turn on
-  [local saving](docs/durable-bundles.md). See [MCP Apps](docs/mcp-app.md) and
+  [local saving](docs/durable-bundles.md). Agents that connect by URL can use
+  `npm run start:mcp:http` with a bearer token
+  ([Serve over HTTP](docs/mcp-app.md#serve-over-http-for-remote-agents)).
+  See [MCP Apps](docs/mcp-app.md) and
   [host integration](docs/host-integration.md).
 
 ## Develop

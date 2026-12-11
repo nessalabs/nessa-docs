@@ -98,7 +98,9 @@ available. The live reader does not write or publish MCP bundles;
 ## Optional MCP Apps adapter
 
 `server/mcp` composes the catalog with a closed, in-memory RepositoryFiles
-adapter and a stdio MCP server. Its optional `durable-store.ts` adapter stores
+adapter and a stdio MCP server. `server/mcp/http.ts` serves the same tools over
+Streamable HTTP with a bearer token and one memory bundle per session; it never
+opens a project, store or live reader. Its optional `durable-store.ts` adapter stores
 only generated Markdown in an explicitly selected private directory, with one
 manifest and a drained exclusive writer lock. Memory mode remains the default. `src/mcp` uses the existing Markdown/diagram
 renderer with host-owned navigation and the standard MCP Apps bridge. The
