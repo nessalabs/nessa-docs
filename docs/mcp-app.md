@@ -111,6 +111,8 @@ and add the public hostname to `NESSA_DOCS_MCP_HTTP_ALLOWED_HOSTS`. The server
 checks the `Host` header, and any browser `Origin`, against `localhost`,
 `127.0.0.1`, `[::1]` and those names, which blocks DNS rebinding. It speaks plain
 HTTP itself, so never expose the port without TLS in front of it.
+[`deploy/hostinger-vps/`](../deploy/hostinger-vps/README.md) sets this up on one
+Ubuntu VPS with Caddy for HTTPS and a hardened systemd service.
 
 Each MCP session gets its own server and memory bundle, so two callers never
 see each other's pages. A session ends on `DELETE`, after 30 minutes without a
@@ -128,6 +130,9 @@ that.
 The token is one shared secret, not per-user sign-in: anyone holding it can
 open sessions. Rotate it by restarting with a new value. OAuth for public
 multi-user hosting is not implemented.
+
+To check a running server, set `NESSA_DOCS_MCP_HTTP_URL` to its `/mcp` URL and
+`NESSA_DOCS_MCP_HTTP_TOKEN` to its token, then run `npm run verify:mcp-http`.
 
 ## Read a local project without writing it
 

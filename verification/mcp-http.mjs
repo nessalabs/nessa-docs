@@ -1,4 +1,6 @@
-// A real SDK client exercises the built HTTP server over a socket.
+// A real SDK client exercises the built HTTP server over a socket. With
+// NESSA_DOCS_MCP_HTTP_URL and NESSA_DOCS_MCP_HTTP_TOKEN set, it checks that
+// running server instead (for example a deployed https://.../mcp URL).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -30,12 +32,23 @@ async function connect(url, token) {
   return { client, transport };
 }
 
-export async function verifyHttp() {
-  const token = randomBytes(32).toString('hex');
-  const server = await startHttp(token);
+function existingServer(env) {
+  const url = env.NESSA_DOCS_MCP_HTTP_URL;
+  if (!url) return null;
+  const token = env.NESSA_DOCS_MCP_HTTP_TOKEN;
+  if (!token) throw new Error('NESSA_DOCS_MCP_HTTP_URL needs NESSA_DOCS_MCP_HTTP_TOKEN as well');
+  return { token, server: { url, stop: async () => {} } };
+}
+
+export async function verifyHttp(env = process.env) {
+  const existing = existingServer(env);
+  const token = existing ? existing.token : randomBytes(32).toString('hex');
+  const server = existing ? existing.server : await startHttp(token);
   try {
     const refused = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(refused.status, 401);
+    const wrong = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${randomBytes(32).toString('hex')}` }, body: '{}' });
+    assert.equal(wrong.status, 401);
     const first = await connect(server.url, token);
     const second = await connect(server.url, token);
     const { tools } = await first.client.listTools();
@@ -54,6 +67,7 @@ export async function verifyHttp() {
     await first.client.close();
     await second.client.close();
   } finally { await server.stop(); }
-  console.log(JSON.stringify({ check: 'MCP HTTP: bearer token, per-session bundles, create, show, resource over a real socket', ok: true }));
+  const where = existing ? new URL(server.url).origin : 'a real socket';
+  console.log(JSON.stringify({ check: `MCP HTTP: bearer token, per-session bundles, create, show, resource over ${where}`, ok: true }));
 }
 if (process.argv[1] === new URL(import.meta.url).pathname) await verifyHttp();
