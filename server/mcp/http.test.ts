@@ -91,15 +91,34 @@ describe('remote MCP over Streamable HTTP', () => {
     expect((await target.handle(new Request('http://localhost/other', { headers: auth }))).status).toBe(404);
   });
 
-  it('limits sessions and body size, and frees idle sessions', async () => {
-    const target = handler({ maxSessions: 1, idleMs: 1000, maxBodyBytes: 2048 });
+  it('limits sessions and body size, closing the session unused longest', async () => {
+    const target = handler({ maxSessions: 2, idleMs: 60_000, maxBodyBytes: 2048 });
     const auth = { host: 'localhost', authorization: `Bearer ${TOKEN}` };
-    await connect(target);
-    expect((await post(target, auth, init)).status).toBe(503);
-    expect((await post(target, auth, { padding: 'x'.repeat(4096) })).status).toBe(413);
-    clock = 5000;
+    const first = await connect(target);
+    clock = 10;
+    const second = await connect(target);
+    clock = 20;
     expect((await post(target, auth, init)).status).toBe(200);
-    expect(target.sessionCount).toBe(1);
+    expect(target.sessionCount).toBe(2);
+    await expect(first.client.listTools()).rejects.toThrow();
+    expect((await second.client.listTools()).tools.length).toBeGreaterThan(0);
+    expect((await post(target, auth, { padding: 'x'.repeat(4096) })).status).toBe(413);
+  });
+
+  it('frees idle sessions on sweep', async () => {
+    const target = handler({ idleMs: 1000 });
+    await connect(target);
+    clock = 5000;
+    expect(await target.sweep()).toBe(1);
+    expect(target.sessionCount).toBe(0);
+  });
+
+  it('accepts the bearer scheme in any case', async () => {
+    const target = handler();
+    for (const scheme of ['bearer', 'BEARER']) {
+      expect((await post(target, { host: 'localhost', authorization: `${scheme} ${TOKEN}` }, init)).status).toBe(200);
+    }
+    expect((await post(target, { host: 'localhost', authorization: TOKEN }, init)).status).toBe(401);
   });
 
   it('ends a session on DELETE', async () => {

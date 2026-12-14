@@ -75,7 +75,8 @@ export function createDocsHttpHandler(options: DocsHttpOptions): DocsHttpHandler
   let closed = false;
 
   const authorized = (request: Request) => {
-    const match = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '');
+    // The scheme is case-insensitive (RFC 9110 11.1); some clients send `bearer`.
+    const match = /^Bearer +(\S+)$/i.exec(request.headers.get('authorization') ?? '');
     return match?.[1] !== undefined && timingSafeEqual(digest(match[1]), expected);
   };
 
@@ -92,10 +93,19 @@ export function createDocsHttpHandler(options: DocsHttpOptions): DocsHttpHandler
     return stale.length;
   };
 
+  const evictOldest = async () => {
+    let oldest: [string, Session] | undefined;
+    for (const entry of sessions) if (!oldest || entry[1].seen < oldest[1].seen) oldest = entry;
+    if (oldest) await end(oldest[0]);
+  };
+
   async function open(request: Request, body: unknown): Promise<Response> {
     if (!isInitializeRequest(body)) return failure(400, 'Start a session with an initialize request, or send its Mcp-Session-Id header.');
     if (sessions.size + pending >= maxSessions) await sweep();
-    if (sessions.size + pending >= maxSessions) return failure(503, 'Too many open sessions. Close one, or wait for idle sessions to expire.', { 'retry-after': '60' });
+    // Clients that never send DELETE (one session per call) would otherwise
+    // fill every slot until the idle sweep: close the one unused longest.
+    if (sessions.size + pending >= maxSessions) await evictOldest();
+    if (sessions.size + pending >= maxSessions) return failure(503, 'Too many sessions are starting at once. Try again shortly.', { 'retry-after': '60' });
     pending += 1;
     const server = options.createServer();
     let registered = false;

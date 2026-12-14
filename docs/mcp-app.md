@@ -117,8 +117,9 @@ Ubuntu VPS with Caddy for HTTPS and a hardened systemd service.
 Each MCP session gets its own server and memory bundle, so two callers never
 see each other's pages. A session ends on `DELETE`, after 30 minutes without a
 request, or when the process stops; its pages are gone then. At most 16
-sessions are open at once (idle ones are closed first), and a request body is
-limited to 1 MiB, which fits the bundle limits below.
+sessions are open at once: a new session first closes idle ones, then the one
+unused longest. A request body is limited to 1 MiB, which fits the bundle limits
+below.
 
 The HTTP server refuses to start with `NESSA_DOCS_MCP_PROJECT`,
 `NESSA_DOCS_STORE` or `NESSA_DOCS_LIVE_TOKEN` set. Reading a local project,
