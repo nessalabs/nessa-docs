@@ -1,0 +1,50 @@
+# Runs the Nessa Docs MCP HTTP server on 127.0.0.1:4312. Caddy terminates TLS
+# in front of it. setup.sh installs this file; edit it here, not in /etc.
+[Unit]
+Description=Nessa Docs MCP over HTTP
+Documentation=https://github.com/nessalabs/nessa-docs/blob/main/docs/mcp-app.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nessa
+Group=nessa
+WorkingDirectory=/opt/nessa-docs
+# Holds NESSA_DOCS_MCP_HTTP_TOKEN and NESSA_DOCS_MCP_HTTP_ALLOWED_HOSTS.
+# Root-only; systemd reads it before dropping to the nessa user.
+EnvironmentFile=/etc/nessa-docs/mcp.env
+Environment=NODE_ENV=production
+Environment=NESSA_DOCS_MCP_HTTP_BIND=127.0.0.1
+Environment=NESSA_DOCS_MCP_HTTP_PORT=4312
+ExecStart=/usr/bin/node dist/server/server/mcp/http-main.js
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+MemoryMax=1G
+
+# Memory mode writes nothing to disk, so the whole file system is read-only.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

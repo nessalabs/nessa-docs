@@ -57,7 +57,12 @@ const checkOutputSchema = portableSchema(z.object({
   snapshot: snapshotSchema.nullable(),
 }));
 
-export function createDocsMcpServer(html: string, source: DocumentBundle | ProjectDocs = new DocumentBundle(), modelChecks = modelChecksFor(), liveReader?: LiveReaderBridge) {
+export interface DocsMcpServerOptions {
+  /** Register check_model. It can download the checker and run TLC on this machine. Defaults to true. */
+  checkModel?: boolean;
+}
+
+export function createDocsMcpServer(html: string, source: DocumentBundle | ProjectDocs = new DocumentBundle(), modelChecks = modelChecksFor(), liveReader?: LiveReaderBridge, options: DocsMcpServerOptions = {}) {
   const project = source instanceof ProjectDocs ? source : null;
   const bundle = source instanceof DocumentBundle ? source : null;
   const server = new McpServer({ name: 'nessa-docs', version: '0.1.0' }, { supportedProtocolVersions: ['2025-11-25', '2025-06-18', '2024-11-05'] });
@@ -114,7 +119,7 @@ export function createDocsMcpServer(html: string, source: DocumentBundle | Proje
       return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : 'The config could not be read.' }] };
     }
   });
-  if (bundle) server.registerTool('check_model', {
+  if (bundle && options.checkModel !== false) server.registerTool('check_model', {
     description: 'Check a statechart page\'s TLA+ model with TLC, the same checker as the app\'s Check rules button. Pass a page path from the current bundle, or spec plus config text. Returns rules held, rules broken with a plain-language path, rules not checked, and the state count. A missing checker is reported and can be installed; it is not a pass. This checks the design, not the code. Not checked is not a pass. A finished check of a bundle page saves modelCheck on that page.',
     inputSchema: checkInput,
     outputSchema: checkOutputSchema,

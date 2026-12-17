@@ -1,0 +1,8 @@
+# setup.sh writes this to /etc/caddy/Caddyfile with your hostname in place of
+# MCP_HOSTNAME. Caddy gets and renews the HTTPS certificate by itself.
+# flush_interval -1 passes MCP's streamed (SSE) responses through unbuffered.
+MCP_HOSTNAME {
+	reverse_proxy 127.0.0.1:4312 {
+		flush_interval -1
+	}
+}
