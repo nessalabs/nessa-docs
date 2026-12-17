@@ -142,6 +142,31 @@ describe('checkSpec', () => {
     expect(result).toMatchObject({ state: 'broke', findings: { held: ['OnlyOpenOrClosed'], broke: [{ rule: 'NoWriteAfterClose' }], unchecked: [] } });
   });
 
+  it('gives each run a temporary folder of its own, as TLC copies the standard modules there', async () => {
+    const shared = await mkdtemp(join(tmpdir(), 'nessa-docs-shared-tmp-'));
+    const run = (mark: string) =>
+      checkSpec({
+        ...base,
+        signal: new AbortController().signal,
+        run: {
+          async run(_command, args, options) {
+            const flag = args.find((arg) => arg.startsWith('-Djava.io.tmpdir='));
+            const folder = flag ? flag.slice('-Djava.io.tmpdir='.length) : shared;
+            expect(folder.startsWith(options.cwd)).toBe(true);
+            await writeFile(join(folder, 'Naturals.tla'), mark);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            const read = await readFile(join(folder, 'Naturals.tla'), 'utf8');
+            const report = read === mark ? passedReport() : '***Parse Error***\n';
+            options.onOutput(report);
+            return { code: read === mark ? 0 : 150, signal: null, stdout: report, stderr: '' };
+          },
+        },
+      });
+    const results = await Promise.all([run('first'), run('second')]);
+    await rm(shared, { recursive: true, force: true });
+    for (const result of results) expect(result).toMatchObject({ state: 'passed' });
+  });
+
   it('names how TLC ended and its last output when it gives no verdict', async () => {
     const text = '@!@!@STARTMSG 2185:0 @!@!@\nStarting...\n@!@!@ENDMSG 2185 @!@!@\nComputing initial states...\n';
     const result = await checkSpec({

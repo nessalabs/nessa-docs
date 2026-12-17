@@ -124,6 +124,7 @@ async function runTlc(
   try {
     const result = await run.run(request.java, [
       '-XX:+UseParallelGC',
+      `-Djava.io.tmpdir=${directory}`,
       '-cp', request.jar,
       'tlc2.TLC',
       '-workers', '1',
